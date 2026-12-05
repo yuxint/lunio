@@ -61,10 +61,16 @@ Future<void> createCar(
       .read(lunioRepositoryProvider)
       .createCarWithMaintenanceItems(car, items);
   // 每车一套检测点（ADR 0021 修订节）：建车收尾按车播种内置七条；失败
-  // 由 bootstrap 兜底补种，不让建车本身回滚。
-  await ref
-      .read(diagnosticsRepositoryProvider)
-      .seedBuiltInProbesForCar(carId);
+  // 由 bootstrap 兜底补种，不让建车本身回滚。播种是建车事务之后的
+  // 附加步骤，异常必须就地吞掉——否则车已入库、UI 却报建车失败且纪元
+  // 不 bump，用户重试会建出重复车辆。
+  try {
+    await ref
+        .read(diagnosticsRepositoryProvider)
+        .seedBuiltInProbesForCar(carId);
+  } catch (error) {
+    debugPrint('建车后播种内置检测点失败，交由 bootstrap 兜底：$error');
+  }
   ref.invalidate(diagnosticsProbesProvider);
   ref.read(vehicleDataEpochProvider.notifier).bump();
 }
@@ -78,8 +84,8 @@ Future<void> updateCar(WidgetRef ref, Car car) async {
 /// 删除车辆：先弹确认对话框，确认后走协调器的删车清扫模板
 /// （内部先升同步代数作废在途任务（R8），删库后取消保养/里程提醒族
 /// 系统通知（R1：删最后一辆车后同步控制器无车短路不重排，必须显式
-/// 取消）），再 bump 车辆数据纪元（appliedCar 回退逻辑在 Repository
-/// 内处理）。
+/// 取消））；删掉最后一辆车时顺带断开 App 级 OBD 连接，再 bump 车辆
+/// 数据纪元（appliedCar 回退逻辑在 Repository 内处理）。
 Future<void> deleteCar(BuildContext context, WidgetRef ref, Car car) async {
   final confirmed = await showConfirmDialog(
     context: context,
@@ -95,6 +101,13 @@ Future<void> deleteCar(BuildContext context, WidgetRef ref, Car car) async {
       .runCarDeletion(
         () => ref.read(lunioRepositoryProvider).deleteCar(car.id!),
       );
+  // 删最后一辆车：检测点已随车级联删除，提醒页没有车辆可服务、不会再
+  // 推送轮询清单，App 级连接会变成无人消费的空转轮询。与关闭诊断开关、
+  // 清空数据同一口径（ADR 0027：连接不留给无人消费的空转轮询）。
+  final remainingCars = await ref.read(lunioRepositoryProvider).listCars();
+  if (remainingCars.isEmpty) {
+    await ref.read(obdConnectionControllerProvider).disconnectManually();
+  }
   ref.read(vehicleDataEpochProvider.notifier).bump();
 }
 
@@ -161,7 +174,9 @@ Future<void> setMaintenanceItemEnabled(
   MaintenanceItem item,
   bool enabled,
 ) async {
-  await ref.read(lunioRepositoryProvider).setMaintenanceItemEnabled(
+  await ref
+      .read(lunioRepositoryProvider)
+      .setMaintenanceItemEnabled(
         itemId: item.id!,
         enabled: enabled,
         sync: SyncMetadata(
@@ -219,9 +234,7 @@ Future<void> setDiagnosticsEnabled(WidgetRef ref, bool value) async {
   await ref.read(lunioPreferencesProvider).setDiagnosticsEnabled(value);
   ref.read(preferencesEpochProvider.notifier).bump();
   if (!value) {
-    await ref
-        .read(obdConnectionControllerProvider)
-        .disconnectManually();
+    await ref.read(obdConnectionControllerProvider).disconnectManually();
   }
 }
 
@@ -298,9 +311,7 @@ Future<bool> syncCarMileageFromEcu(Ref ref, int carId, int ecuKm) async {
 /// 偏好门面 typed 写 → bump 偏好纪元（消费方经 obdOdometerAutoSyncProvider
 /// 自动重算）。
 Future<void> setObdOdometerAutoSync(WidgetRef ref, bool value) async {
-  await ref
-      .read(lunioPreferencesProvider)
-      .setObdOdometerAutoSyncEnabled(value);
+  await ref.read(lunioPreferencesProvider).setObdOdometerAutoSyncEnabled(value);
   ref.read(preferencesEpochProvider.notifier).bump();
 }
 
@@ -431,7 +442,9 @@ Future<void> saveFuelManualPrice(
   required FuelGrade grade,
   required double? pricePerLiter,
 }) async {
-  await ref.read(fuelRepositoryProvider).setFuelManualPrice(
+  await ref
+      .read(fuelRepositoryProvider)
+      .setFuelManualPrice(
         province: province,
         grade: grade,
         pricePerLiter: pricePerLiter,
@@ -449,12 +462,9 @@ Future<void> saveNotificationSettings(
   LunioNotificationSettings settings,
 ) async {
   final coordinator = ref.read(notificationCoordinatorProvider);
-  final systemNotificationsEnabled =
-      await coordinator.reconcileSystemEnabled();
+  final systemNotificationsEnabled = await coordinator.reconcileSystemEnabled();
   await coordinator.saveNotificationSettings(
-    settings.copyWith(
-      systemNotificationsEnabled: systemNotificationsEnabled,
-    ),
+    settings.copyWith(systemNotificationsEnabled: systemNotificationsEnabled),
   );
 }
 
@@ -530,9 +540,7 @@ Future<bool> restoreBackupFromFile(BuildContext context, WidgetRef ref) async {
   await ref
       .read(notificationCoordinatorProvider)
       .runBackupRestore(
-        () => ref
-            .read(backupRepositoryProvider)
-            .restoreBackupPayload(payload),
+        () => ref.read(backupRepositoryProvider).restoreBackupPayload(payload),
         refreshProviders: () async {
           invalidateAllAppDataProviders(ref);
           // 屏障：等同步数据源清单内全部数据源重算落定（此刻写库中间态
@@ -556,8 +564,13 @@ Future<bool> restoreBackupFromFile(BuildContext context, WidgetRef ref) async {
 /// 代数（作废在途通知任务，R8）→ clearAllData 事务删 7 张表（业务
 /// 4 张 + 加油预测设置 + 加油记录 + 偏好）→ 撤实时活动 + 取消停车
 /// 停车族与保养/里程提醒族系统通知（偏好已删，残留通知必须
-/// 显式取消）→ invalidateAllAppDataProviders 全量刷新（bootstrap
-/// provider 失效后车型目录自动重灌）。
+/// 显式取消）→ 断开 App 级 OBD 连接 → invalidateAllAppDataProviders
+/// 全量刷新（bootstrap provider 失效后车型目录自动重灌）。
+///
+/// 断开 OBD 的理由与 [setDiagnosticsEnabled] 关闭时同一条（ADR 0027）：
+/// 偏好表被清后 diagnosticsEnabled 回到默认关、lastObdDeviceId 也没了，
+/// 提醒页按钮/信息卡与诊断入口全部隐藏；连接若留着就变成无人消费的
+/// 空转轮询（且设备记忆已删、无法从 UI 察觉）。
 Future<bool> clearAllData(BuildContext context, WidgetRef ref) async {
   final confirmed = await showConfirmDialog(
     context: context,
@@ -572,9 +585,10 @@ Future<bool> clearAllData(BuildContext context, WidgetRef ref) async {
   }
   await ref
       .read(notificationCoordinatorProvider)
-      .runAllDataClear(
-        () => ref.read(backupRepositoryProvider).clearAllData(),
-      );
+      .runAllDataClear(() => ref.read(backupRepositoryProvider).clearAllData());
+  // 偏好已删 = 诊断开关已回到默认关：释放 App 级连接，语义与设置页
+  // 手动关开关（setDiagnosticsEnabled(false)）一致。
+  await ref.read(obdConnectionControllerProvider).disconnectManually();
   invalidateAllAppDataProviders(ref);
   return true;
 }
