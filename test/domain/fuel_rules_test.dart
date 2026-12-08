@@ -1,6 +1,6 @@
-// 加油预测领域规则测试：全量档位表、OBD 油量取整（ADR 0030）、金额/油量
-// 计算、油价刷新判断、容积校验（Car 上）与加油预测实体校验。（满箱段
-// 油耗测试已随 ADR 0015 模型重定义删除。）
+// 加油预测领域规则测试：全量档位表、OBD 油量满箱标定（ADR 0031）与取整
+// （ADR 0030）、金额/油量计算、油价刷新判断、容积校验（Car 上）与加油
+// 预测实体校验。（满箱段油耗测试已随 ADR 0015 模型重定义删除。）
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lunio/core/date/local_date.dart';
 import 'package:lunio/domain/entities/fuel_prediction.dart';
@@ -29,9 +29,56 @@ void main() {
     });
   });
 
+  group('FuelRules.calibratedGaugePercent（ADR 0031 满箱标定）', () {
+    test('满箱实测锚点：原始字节 238（0xEE）→ 100%', () {
+      expect(
+        FuelRules.calibratedGaugePercent(238 * 100 / 255),
+        closeTo(100, 0.0001),
+      );
+      // 略低于满箱锚点：237 字节按线性映射 99.512%，卡片仍取整 100%。
+      expect(
+        FuelRules.calibratedGaugePercent(237 * 100 / 255),
+        closeTo(99.5122, 0.0001),
+      );
+    });
+
+    test('见底/储备锚点：原始字节 33 及以下 → 0%', () {
+      expect(
+        FuelRules.calibratedGaugePercent(33 * 100 / 255),
+        closeTo(0, 0.0001),
+      );
+      expect(FuelRules.calibratedGaugePercent(32 * 100 / 255), 0);
+      expect(FuelRules.calibratedGaugePercent(0), 0);
+    });
+
+    test('中段线性映射（实测 0x60 / 0x30 / 0x36 / 0x2B）', () {
+      expect(
+        FuelRules.calibratedGaugePercent(96 * 100 / 255),
+        closeTo(30.7317, 0.0001),
+      );
+      expect(
+        FuelRules.calibratedGaugePercent(48 * 100 / 255),
+        closeTo(7.3171, 0.0001),
+      );
+      expect(
+        FuelRules.calibratedGaugePercent(54 * 100 / 255),
+        closeTo(10.2439, 0.0001),
+      );
+      expect(
+        FuelRules.calibratedGaugePercent(43 * 100 / 255),
+        closeTo(4.8780, 0.0001),
+      );
+    });
+
+    test('原始百分比越界夹回 0–100', () {
+      expect(FuelRules.calibratedGaugePercent(-5), 0);
+      expect(FuelRules.calibratedGaugePercent(100), 100);
+    });
+  });
+
   group('FuelRules.baselinePercentFromGauge（ADR 0030 OBD 油量同步）', () {
     test('四舍五入到整百分点：信息卡显示多少就写多少', () {
-      expect(FuelRules.baselinePercentFromGauge(37.6471), 38);
+      expect(FuelRules.baselinePercentFromGauge(30.7317), 31);
       expect(FuelRules.baselinePercentFromGauge(23.1), 23);
       expect(FuelRules.baselinePercentFromGauge(23.5), 24);
       expect(FuelRules.baselinePercentFromGauge(50), 50);

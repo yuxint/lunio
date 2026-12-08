@@ -3,7 +3,7 @@
 // 2026-11-17 ADR 0029 卡化重构适配版：
 //  - 检测点行列表撤销，全员信息卡：内置四张（油量 | 水温 / 电压 |
 //    燃油修正），启用的自定义探针追加通用卡——值渲染断言按卡计数
-//    （38% 等每值一处、时间戳 = 有读数的卡数）。
+//    （31% 等每值一处、时间戳 = 有读数的卡数）。
 //  - 显示回退语义：实时有值优先；实时无数据不遮蔽持久化最后值（显旧
 //    值+旧时间戳）；两者皆无 = 「—」灰态 + 「未更新」时间戳（页面不再
 //    出现「无数据」文案与行级「超时」reason）。
@@ -203,10 +203,10 @@ void main() {
       // 逐拍放行字节：连接完成 + 第一轮轮询，四张内置卡值 + 时间戳
       // （012F/0167/0142/0106/0107/222301/01A6 串行，收满一轮共 7 条
       // 应答；01A6 读数不上卡——里程表内置探针无卡，仅供 ECU 里程同步）。
-      await rig.advanceUntil(tester, find.text('38%'));
+      await rig.advanceUntil(tester, find.text('31%'));
       await rig.drainPendingChunks(tester);
       // 行列表撤销（ADR 0029）：每个值只在信息卡一处。
-      expect(find.text('38%'), findsOneWidget);
+      expect(find.text('31%'), findsOneWidget);
       expect(find.text('95℃'), findsOneWidget);
       // 电压卡 2026-11-20 起读 0142（ECM 模块电压，首行 0x308E=12.43V）。
       expect(find.text('12.43V'), findsOneWidget);
@@ -245,8 +245,8 @@ void main() {
         rig.mock.sentCommands.where((command) => command == 'ATZ'),
         hasLength(2),
       );
-      await rig.advanceUntil(tester, find.text('38%'));
-      expect(find.text('38%'), findsOneWidget);
+      await rig.advanceUntil(tester, find.text('31%'));
+      expect(find.text('31%'), findsOneWidget);
 
       await leavePageAndFlush(tester);
     });
@@ -259,11 +259,11 @@ void main() {
       await seedDeveloperDiagnostics(database);
       await pumpApp(tester, database: database, extraOverrides: rig.overrides);
       await openDiagnosticsPage(tester);
-      await rig.advanceUntil(tester, find.text('38%'));
+      await rig.advanceUntil(tester, find.text('31%'));
 
       // 油量卡只有百分比大字：有容积也不算升数（可用/估算总油量行已
       // 随 estimateFuel 删除），页面任何位置不出现「升」字。
-      expect(find.text('38%'), findsOneWidget);
+      expect(find.text('31%'), findsOneWidget);
       expect(find.textContaining('升'), findsNothing);
 
       await leavePageAndFlush(tester);
@@ -304,7 +304,7 @@ void main() {
       await openDiagnosticsPage(tester);
 
       // 油量先到，水温在途（不应答）。
-      await rig.advanceUntil(tester, find.text('38%'));
+      await rig.advanceUntil(tester, find.text('31%'));
 
       // 放行 0167 的 300ms 响应超时 → 无数据；串行轮询继续到电压。
       await rig.completeProbeTimeout(tester);
@@ -328,7 +328,7 @@ void main() {
       expect(find.text('超时'), findsNothing);
       expect(find.text('无数据'), findsNothing);
       // 其他卡不连坐：油量/电压值仍在，状态条仍是已连接。
-      expect(find.text('38%'), findsOneWidget);
+      expect(find.text('31%'), findsOneWidget);
       expect(find.text('12.43V'), findsOneWidget);
       expect(find.text('已连接'), findsOneWidget);
 
@@ -342,7 +342,7 @@ void main() {
       await seedDeveloperDiagnostics(database);
       await pumpApp(tester, database: database, extraOverrides: rig.overrides);
       await openDiagnosticsPage(tester);
-      await rig.advanceUntil(tester, find.text('38%'));
+      await rig.advanceUntil(tester, find.text('31%'));
       expect(rig.mock.disconnectCalls, 0);
 
       // 离开页面：只摘 UI 接缝与诊断作用域（轮询清单换回提醒页核心两
@@ -367,7 +367,7 @@ void main() {
           extraOverrides: rig.overrides,
         );
         await openDiagnosticsPage(tester);
-        await rig.advanceUntil(tester, find.text('38%'));
+        await rig.advanceUntil(tester, find.text('31%'));
         expect(rig.mock.disconnectCalls, 0);
 
         // 离页不断开（App 级连接保持，ADR 0027），连接此时无人可见。
@@ -407,7 +407,7 @@ void main() {
           extraOverrides: rig.overrides,
         );
         await openDiagnosticsPage(tester);
-        await rig.advanceUntil(tester, find.text('38%'));
+        await rig.advanceUntil(tester, find.text('31%'));
         expect(rig.mock.disconnectCalls, 0);
 
         // 离页不断开（App 级连接保持，ADR 0027）；随后删掉唯一车辆。
@@ -438,7 +438,7 @@ void main() {
       await seedDeveloperDiagnostics(database);
       await pumpApp(tester, database: database, extraOverrides: rig.overrides);
       await openDiagnosticsPage(tester);
-      await rig.advanceUntil(tester, find.text('38%'));
+      await rig.advanceUntil(tester, find.text('31%'));
       // 收完第一轮余下六条（水温/电压/短期/长期/CVT 油温/里程表），循环
       // 回到轮间睡眠拍——无在途请求时暂停才有确定边界（有在途请求时
       // pausePolling 会等它收尾，而静默脚本的在途请求只能靠 300ms 超时
@@ -488,7 +488,7 @@ void main() {
       await seedDeveloperDiagnostics(database);
       await pumpApp(tester, database: database, extraOverrides: rig.overrides);
       await openDiagnosticsPage(tester);
-      await rig.advanceUntil(tester, find.text('38%'));
+      await rig.advanceUntil(tester, find.text('31%'));
       // 收完第一轮余下六条，循环回到轮间睡眠拍（暂停边界理由见上一条）。
       await rig.drainPendingChunks(tester);
 
@@ -721,7 +721,7 @@ void main() {
       await seedDeveloperDiagnostics(database);
       await pumpApp(tester, database: database, extraOverrides: rig.overrides);
       await openDiagnosticsPage(tester);
-      await rig.advanceUntil(tester, find.text('38%'));
+      await rig.advanceUntil(tester, find.text('31%'));
       // 收完第一轮余下六条，回到轮间睡眠拍（advanceRound 的前提）。
       await rig.drainPendingChunks(tester);
 
@@ -1058,7 +1058,7 @@ void main() {
       await gotoTab(tester, '我的');
       await tester.pumpAndSettle();
 
-      // 开页前预写最后读数（昨天 08:00:00）：油量 38% / 水温 95℃。
+      // 开页前预写最后读数（昨天 08:00:00）：油量 31% / 水温 95℃。
       final diagnostics = testRepository(database).diagnosticsRepository;
       final fuelId = (await diagnostics.listProbes(
         await appliedCarId(database),
@@ -1068,8 +1068,8 @@ void main() {
       )).firstWhere((p) => p.name == '水温').id!;
       await diagnostics.saveProbeReading(
         fuelId,
-        value: '38%',
-        percent: 37.6,
+        value: '31%',
+        percent: 30.7,
         at: DateTime(2026, 11, 14, 8, 0, 0),
       );
       await diagnostics.saveProbeReading(
@@ -1087,7 +1087,7 @@ void main() {
       await openDiagnosticsPage(tester);
 
       // 卡：跨天时间带日期（M/d HH:mm:ss），两张有值的卡各一枚。
-      expect(find.text('38%'), findsOneWidget);
+      expect(find.text('31%'), findsOneWidget);
       expect(find.textContaining('08:00:00'), findsNWidgets(2));
       expect(find.text('95℃'), findsOneWidget);
       // 电压/CVT 油温从未有过有效值：灰态「—」+「未更新」（升数估算
@@ -1384,7 +1384,7 @@ void main() {
       fail('20 拍内油量读数未落库——轮询门闩或读数写点有问题');
     }
 
-    testWidgets('开关开：门限放行的油量写入剩余油量（37.6471 → 38%）', (tester) async {
+    testWidgets('开关开：门限放行的油量写入剩余油量（0x60=96 → 30.73% → 31%）', (tester) async {
       final database = AppDatabase.inMemory();
       addTearDown(database.close);
       final rig = DiagnosticsRig();
@@ -1398,8 +1398,9 @@ void main() {
       await rig.advanceUntil(tester, find.text('已连接'));
       await rig.drainPendingChunks(tester);
 
-      // 信息卡显示 38%（37.6471 四舍五入），落库值同源。
-      await pumpUntilFuelPercent(tester, database, 38);
+      // 信息卡显示 31%（原始 37.6471% 经满箱标定 30.73% 四舍五入），
+      // 落库值同源。
+      await pumpUntilFuelPercent(tester, database, 31);
       final row =
           (await database.select(database.fuelPredictions).get()).single;
       expect(row.carId, await appliedCarId(database));

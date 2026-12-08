@@ -12,6 +12,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import '../../../domain/entities/diagnostics_parse_type.dart';
+import '../../../domain/rules/fuel_rules.dart';
 
 /// 指令规整：大写 + 去全部空白。ELM327 把空白当可忽略分隔符（实车
 /// 日志里 `ATSP 7` 与 `ATRV` 两种形态都通过），发送与匹配用同一份
@@ -213,14 +214,13 @@ ObdReading parseProbeResponse({
       if (a == null) {
         return ObdNoData(_noDataReason(matched, command));
       }
-      // 油量 = A × 100 / 255（实测 41 2F 60 → 96×100/255 = 37.6471%）。
-      // display 取整（2026-11-18 拍板：信息卡百分比保留整数），percent
-      // 保留精度供标定与染色计算。
-      final percent = a * 100 / 255;
-      return ObdValue(
-        display: '${percent.round()}%',
-        percent: percent,
-      );
+      // 原始浮子位置 = A × 100 / 255（实测 41 2F 60 → 37.6471%），再经
+      // 满箱标定折算成加油页的可用油量口径（ADR 0031：满箱 238→100%，
+      // 见底 33→0%，0x60 → 30.73%）。display 取整（2026-11-18 拍板：
+      // 信息卡百分比保留整数），percent 保留精度供同步取整与染色计算。
+      final rawPercent = a * 100 / 255;
+      final percent = FuelRules.calibratedGaugePercent(rawPercent);
+      return ObdValue(display: '${percent.round()}%', percent: percent);
     case DiagnosticsParseType.coolantTemp:
       final a = _firstDataByte(matched);
       if (a == null) {

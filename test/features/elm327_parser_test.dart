@@ -99,14 +99,34 @@ void main() {
   });
 
   group('parseProbeResponse 公式枚举四类', () {
-    test('油量 41 2F 60 → 37.6%（实测 96×100/255）', () {
+    test('油量 41 2F 60 → 30.7%（原始 37.6% 经满箱标定，ADR 0031）', () {
       final reading = parseProbeResponse(
         command: '012F',
         parseType: DiagnosticsParseType.fuelLevel,
         frameText: '41 2F 60 \r\r',
       ) as ObdValue;
-      expect(reading.percent!, closeTo(37.647, 0.001));
-      expect(reading.display, '38%');
+      expect(reading.percent!, closeTo(30.7317, 0.001));
+      expect(reading.display, '31%');
+    });
+
+    test('油量满箱 41 2F EE → 100%（实测锚点 238）', () {
+      final reading = parseProbeResponse(
+        command: '012F',
+        parseType: DiagnosticsParseType.fuelLevel,
+        frameText: '41 2F EE \r\r',
+      ) as ObdValue;
+      expect(reading.percent, 100);
+      expect(reading.display, '100%');
+    });
+
+    test('油量见底 41 2F 21 → 0%（储备锚点 33）', () {
+      final reading = parseProbeResponse(
+        command: '012F',
+        parseType: DiagnosticsParseType.fuelLevel,
+        frameText: '41 2F 21 \r\r',
+      ) as ObdValue;
+      expect(reading.percent, 0);
+      expect(reading.display, '0%');
     });
 
     test('水温 41 05 82 → 90℃（A−40）', () {
@@ -206,7 +226,7 @@ void main() {
         parseType: DiagnosticsParseType.fuelLevel,
         frameText: 'NO DATA\r41 2F 60 \r\r',
       ) as ObdValue;
-      expect(reading.percent!, closeTo(37.647, 0.001));
+      expect(reading.percent!, closeTo(30.7317, 0.001));
     });
   });
 

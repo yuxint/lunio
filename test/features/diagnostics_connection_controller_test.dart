@@ -571,7 +571,7 @@ void main() {
       // 一轮只发两个启用项（电压停用）：两拍响应。
       await h.driveChunks(2);
 
-      expect(h.controller.state.readings[1]?.reading.display, '38%');
+      expect(h.controller.state.readings[1]?.reading.display, '31%');
       expect(h.controller.state.readings[2]?.reading.display, '95℃');
       expect(h.controller.state.readings.containsKey(3), isFalse);
       expect(h.mock.sentCommands, isNot(contains('ATRV')));
@@ -587,7 +587,7 @@ void main() {
         lastPercent: 1,
         lastReadingAt: h.fixedNow.subtract(const Duration(days: 1)),
       );
-      expect(h.controller.readingFor(persistedFuel)?.reading.display, '38%');
+      expect(h.controller.readingFor(persistedFuel)?.reading.display, '31%');
 
       // 持久化回退：无实时读数的行用最后有效值（油量百分比一并恢复）。
       final fallback = _probe(
@@ -636,10 +636,10 @@ void main() {
       expect(h.fuelLevelReadings.single.$1.id, 1);
       expect(
         h.fuelLevelReadings.single.$2.percent,
-        closeTo(37.6471, 0.0001),
+        closeTo(30.7317, 0.0001),
       );
       // 门限放行值与落库值同源：接缝拿到的是卡片显示的那一条。
-      expect(h.fuelLevelReadings.single.$2.display, '38%');
+      expect(h.fuelLevelReadings.single.$2.display, '31%');
     });
 
     test('无数据读数不写库、不覆盖旧值（内存照显无数据）', () async {
@@ -827,23 +827,24 @@ void main() {
       h.controller.setProbes([fuel]);
       await h.connectDirect();
       await h.driveChunks(1);
-      expect(h.controller.state.readings[1]?.reading.display, '38%');
+      expect(h.controller.state.readings[1]?.reading.display, '31%');
 
-      // 下一拍：0x30 = 48×100/255 = 18.8% → 展示取整 19%。窗口只有 2 拍
-      // （38 / 19），未满 3 拍 → 不上卡；用立即刷新触发，不必等满 60 拍。
+      // 下一拍：0x30 = 48×100/255 = 18.8%，满箱标定后 7.32% → 展示取整
+      // 7%。窗口只有 2 拍（31 / 7），未满 3 拍 → 不上卡；用立即刷新触发，
+      // 不必等满 60 拍。
       h.mock.responses['012F'] = rigResp('41 2F 30 \r\r>');
       h.controller.requestImmediatePoll();
       await h.driveChunks(1);
 
-      expect(h.controller.state.readings[1]?.reading.display, '38%');
+      expect(h.controller.state.readings[1]?.reading.display, '31%');
       expect(h.saved, hasLength(1));
-      // 日志是「看到的全部」：被丢弃的 19% 必须留档，且另记一行门限判定。
-      expect(readings, ['38%', '19%']);
+      // 日志是「看到的全部」：被丢弃的 7% 必须留档，且另记一行门限判定。
+      expect(readings, ['31%', '7%']);
       expect(rejects, hasLength(1));
-      expect(rejects.single.$1, closeTo(18.82, 0.01));
-      expect(rejects.single.$2, closeTo(37.65, 0.01));
+      expect(rejects.single.$1, closeTo(7.32, 0.01));
+      expect(rejects.single.$2, closeTo(30.73, 0.01));
       expect(rejects.single.$3, 2);
-      expect(rejects.single.$4, closeTo(18.82, 0.01));
+      expect(rejects.single.$4, closeTo(23.41, 0.01));
     });
 
     test('手动刷新直显原始值：不过门限、不计拒绝、落库跟着走', () async {
@@ -869,15 +870,15 @@ void main() {
       h.controller.setProbes([fuel]);
       await h.connectDirect();
       await h.driveChunks(1);
-      expect(h.controller.state.readings[1]?.reading.display, '38%');
+      expect(h.controller.state.readings[1]?.reading.display, '31%');
 
-      // 自动轮询这一拍 19% 本会被门限挡下（窗口只 2 拍）；手动刷新要
+      // 自动轮询这一拍 7% 本会被门限挡下（窗口只 2 拍）；手动刷新要
       // 「读到多少显示多少」，所以走 manual 分支直显。
       h.mock.responses['012F'] = rigResp('41 2F 30 \r\r>');
       h.controller.requestImmediatePoll(manual: true);
       await h.driveChunks(1);
 
-      expect(h.controller.state.readings[1]?.reading.display, '19%');
+      expect(h.controller.state.readings[1]?.reading.display, '7%');
       expect(h.saved, hasLength(2), reason: '直显值同样落库，重进页面一致');
       expect(rejects, isEmpty, reason: '手动刷新不算门限拒绝');
     });
@@ -909,7 +910,7 @@ void main() {
       expect(rejects, isEmpty, reason: '无数据行不进拒绝日志');
       expect(h.saved, hasLength(1));
 
-      // 下一轮自动轮询的 19% 仍在凑窗口，必须被门限挡下——旗不得漏过来。
+      // 下一轮自动轮询的 7% 仍在凑窗口，必须被门限挡下——旗不得漏过来。
       h.mock.responses['012F'] = rigResp('41 2F 30 \r\r>');
       h.controller.requestImmediatePoll();
       await h.driveChunks(1);

@@ -397,10 +397,11 @@ Future<void> saveFuelBaseline(
   }
 }
 
-/// ECU 油量同步（ADR 0030）：加油页剩余油量的第二写源，与里程同步共用
-/// 「ECU 自动同步」开关。**收 [Ref] 不收 WidgetRef**（唯一调用方 = App 级
-/// 连接装配的静默同步回调，例外同 [syncCarMileageFromEcu]，AGENTS.md
-/// 动作层条款已注记）。写库靠仓库同值 no-op 挡轮询重复；写了才单点失效
+/// ECU 油量同步（ADR 0030，标定见 ADR 0031）：加油页剩余油量的第二写源，
+/// 与里程同步共用「ECU 自动同步」开关。**收 [Ref] 不收 WidgetRef**（唯一
+/// 调用方 = App 级连接装配的静默同步回调，例外同 [syncCarMileageFromEcu]，
+/// AGENTS.md 动作层条款已注记）。[percent] 是门限放行、满箱标定后的可用
+/// 油量百分比；写库靠仓库同值 no-op 挡轮询重复；写了才单点失效
 /// appliedCarFuelPredictionProvider（档位卡是唯一读者，不牵动油价家族、
 /// 不 bump 车辆数据纪元）。失败不提示（静默档语义），下一轮轮询再试。
 Future<bool> syncFuelPercentFromEcu(
