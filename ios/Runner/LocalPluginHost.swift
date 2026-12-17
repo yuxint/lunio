@@ -7,8 +7,11 @@
 //  - URL 按清单 schemes 转发给对应插件的 C 入口。
 //
 // 插件清单与框架由本地构建阶段（ios/Runner/embed_local_plugins.sh）从
-// ios/LocalPlugins 嵌入，不入 Git；没有本地插件时清单不存在，全部方法静默
-// 回退为「无插件 / 打开失败」，不影响 App 现有功能与部署目标。
+// ios/LocalPlugins/<id>/（每插件一个 payload 目录：manifest.json、Frameworks/、
+// Resources/ 与可选 Info.plist 片段）合并嵌入；Info.plist 片段由本地插件脚本在
+// enable/disable 时合并/还原到源码 ios/Runner/Info.plist，构建阶段不处理它。
+// 没有本地插件时清单不存在，全部方法静默回退为「无插件 / 打开失败」，不影响
+// App 现有功能与部署目标。
 //
 // 清单格式（JSON 数组，复制到 App 包根为 local_plugins.json）：
 //   [{"id": "demo", "title": "Demo", "framework": "Demo.framework",
