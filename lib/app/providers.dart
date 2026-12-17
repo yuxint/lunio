@@ -67,6 +67,7 @@ import '../core/date/app_date_context.dart';
 import '../core/date/midnight.dart';
 import '../core/notifications/lunio_notification_service.dart';
 import '../core/date/local_date.dart';
+import '../core/platform/local_plugins.dart';
 import '../core/platform/native_live_activities.dart';
 import '../core/platform/native_widgets.dart';
 import '../data/database/app_database.dart';
@@ -616,6 +617,12 @@ final nativeLiveActivitiesProvider = Provider<NativeLiveActivities>((ref) {
 /// 非 iOS 平台上方法自禁用（见桥文件头），Android 行为零变化。
 final nativeWidgetsProvider = Provider<NativeWidgets>((ref) {
   return NativeWidgets();
+});
+
+/// 当前安装包内的本地插件清单（通用能力，随安装包固定，进程内无需逐出）。
+/// 底部导航在「加油」后为清单中的插件追加入口；无插件时为空表。
+final localPluginsProvider = FutureProvider<List<LocalPlugin>>((ref) async {
+  return LocalPlugins.list();
 });
 
 /// 全量失效：恢复备份 / 清空数据后调用，让所有 FutureProvider 重新查库。

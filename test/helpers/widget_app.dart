@@ -78,6 +78,7 @@ class _FakeFuelPriceSource implements FuelPriceSource {
 }
 
 const nativeFilesChannel = MethodChannel('lunio/native_files');
+const localPluginsChannel = MethodChannel('lunio/local_plugins');
 const nativeNotificationSettingsChannel = MethodChannel(
   'lunio/native_notification_settings',
 );
@@ -106,6 +107,16 @@ void mockNativeNotificationSettings(
   addTearDown(
     () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(nativeNotificationSettingsChannel, null),
+  );
+}
+
+/// mock 本地插件桥（list 清单 + open 打开插件页面）。
+void mockLocalPlugins(Future<Object?> Function(MethodCall call) handler) {
+  TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+      .setMockMethodCallHandler(localPluginsChannel, handler);
+  addTearDown(
+    () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(localPluginsChannel, null),
   );
 }
 
@@ -391,6 +402,7 @@ Future<AppDatabase> pumpApp(
   bool systemNotificationsEnabled = false,
   bool inAppNotificationsEnabled = false,
   FuelAdjustmentForecast? fuelForecast,
+  Future<Object?> Function(MethodCall call)? localPluginHandler,
   List<dynamic> extraOverrides = const [],
   Widget? child,
 }) async {
@@ -413,6 +425,13 @@ Future<AppDatabase> pumpApp(
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
+  mockLocalPlugins(
+    localPluginHandler ??
+        (call) async {
+          if (call.method == 'list') return const <Object?>[];
+          return false;
+        },
+  );
   await tester.pumpWidget(
     ProviderScope(
       overrides: [

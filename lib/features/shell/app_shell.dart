@@ -17,6 +17,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../app/providers.dart';
+import '../../core/platform/local_plugins.dart';
 import '../../core/platform/native_system_ui.dart';
 import '../../core/theme/lunio_tokens.dart';
 import 'diagnostics/obd_runtime.dart';
@@ -141,6 +142,12 @@ class _AppShellState extends ConsumerState<AppShell>
       const FuelPreviewPage(),
       const ProfilePreviewPage(),
     ];
+    final localPlugins = ref
+        .watch(localPluginsProvider)
+        .maybeWhen<List<LocalPlugin>>(
+          data: (plugins) => plugins,
+          orElse: () => const <LocalPlugin>[],
+        );
 
     return Scaffold(
       backgroundColor: tokens.background,
@@ -203,6 +210,16 @@ class _AppShellState extends ConsumerState<AppShell>
                     },
                   ),
                 ],
+                for (final plugin in localPlugins) ...[
+                  const SizedBox(width: 6),
+                  _BottomNavItem(
+                    icon: Icons.extension_outlined,
+                    selectedIcon: Icons.extension,
+                    label: plugin.title,
+                    selected: false,
+                    onTap: () => _openLocalPlugin(context, plugin),
+                  ),
+                ],
                 const SizedBox(width: 6),
                 _BottomNavItem(
                   icon: Icons.person_outline,
@@ -220,6 +237,22 @@ class _AppShellState extends ConsumerState<AppShell>
         ),
       ),
     );
+  }
+
+  /// 打开本地插件页面。插件不在固定 tab 索引集合内，打开失败给轻量错误提示。
+  Future<void> _openLocalPlugin(
+    BuildContext context,
+    LocalPlugin plugin,
+  ) async {
+    dismissTransientUi(context);
+    final opened = await LocalPlugins.open(plugin.id);
+    if (!opened && context.mounted) {
+      showStatusOverlay(
+        context,
+        '无法打开插件「${plugin.title}」',
+        StatusOverlayTone.error,
+      );
+    }
   }
 
   /// 查询 Android 导航模式并更新 inset（异步，带 requestId 防乱序）。

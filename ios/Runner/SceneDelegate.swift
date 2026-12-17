@@ -1,4 +1,5 @@
 import Flutter
+import ObjectiveC
 import UIKit
 import UniformTypeIdentifiers
 import WidgetKit
@@ -6,6 +7,8 @@ import WidgetKit
 class SceneDelegate: FlutterSceneDelegate, UIDocumentPickerDelegate {
   private var documentPickerResult: FlutterResult?
   private var documentPickerMode: DocumentPickerMode?
+  /// 冷启动由本地插件声明的 URL scheme 唤起时暂存，等场景就绪后再交给插件。
+  private var pendingPluginURL: URL?
 
   /// 已挂载通道表：键 = 通道名，兼任幂等守卫与 channel 强持有（等价于旧实现
   /// 的四个逐通道属性——那些属性除幂等守卫外没有任何读者，故收编进这里）。
@@ -22,20 +25,51 @@ class SceneDelegate: FlutterSceneDelegate, UIDocumentPickerDelegate {
     options connectionOptions: UIScene.ConnectionOptions
   ) {
     super.scene(scene, willConnectTo: session, options: connectionOptions)
+    pendingPluginURL = connectionOptions.urlContexts.first {
+      LocalPluginHost.handlesURL($0.url)
+    }?.url
     // scene 连接瞬间 rootViewController 尚未就绪，跳一拍主线程再挂；
     // 仍不满足前置条件时由 didBecomeActive 兜底再试（两段式重试，历史修复）。
     // 挂载时机编排只在这两处生命周期回调 + mountChannelsIfNeeded，不在各通道重复。
     DispatchQueue.main.async { [weak self] in
       self?.mountChannelsIfNeeded()
+      self?.consumePendingPluginURL()
     }
   }
 
   override func sceneDidBecomeActive(_ scene: UIScene) {
     super.sceneDidBecomeActive(scene)
     mountChannelsIfNeeded()
+    consumePendingPluginURL()
   }
 
-  /// 四条原生通道的挂载名册：通道名 + 方法分发闭包（闭包各自 [weak self]，
+  /// 先让本地插件按清单 schemes 尝试接手 URL；其余 URL（lunio:// 小组件
+  /// 深链等）仍交给 FlutterSceneDelegate 处理。FlutterSceneDelegate 的
+  /// scene(_:openURLContexts:) 没有声明在公开头文件里，Swift 无法直接
+  /// super 调用；这里取父类 IMP 转发，避免写死 Flutter 的私有行为。
+  override func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
+    var remaining = URLContexts
+    let pluginContexts = URLContexts.filter { LocalPluginHost.handleURL($0.url) }
+    if !pluginContexts.isEmpty {
+      remaining.subtract(pluginContexts)
+    }
+    guard !remaining.isEmpty else { return }
+    let selector = NSSelectorFromString("scene:openURLContexts:")
+    guard let method = class_getInstanceMethod(FlutterSceneDelegate.self, selector) else {
+      return
+    }
+    typealias Forward = @convention(c) (AnyObject, Selector, UIScene, NSSet) -> Void
+    let implementation = unsafeBitCast(method_getImplementation(method), to: Forward.self)
+    implementation(self, selector, scene, remaining as NSSet)
+  }
+
+  private func consumePendingPluginURL() {
+    guard let url = pendingPluginURL else { return }
+    pendingPluginURL = nil
+    _ = LocalPluginHost.handleURL(url)
+  }
+
+  /// 五条原生通道的挂载名册：通道名 + 方法分发闭包（闭包各自 [weak self]，
   /// 与 Dart 侧桥接文件的通道名一一对应）。加第五条通道 = 这里加一行；
   /// 挂载时机、幂等守卫、channel 构造与 handler 接线全部归
   /// mountChannelsIfNeeded 独享，不再按通道复制（旧实现四份 configure
@@ -54,6 +88,9 @@ class SceneDelegate: FlutterSceneDelegate, UIDocumentPickerDelegate {
       (name: "lunio/native_widgets", handle: { [weak self] call, result in
         self?.handleWidgetCall(call, result: result)
       }),
+      (name: "lunio/local_plugins", handle: { [weak self] call, result in
+        self?.handleLocalPluginsCall(call, result: result)
+      }),
     ]
   }
 
@@ -61,7 +98,7 @@ class SceneDelegate: FlutterSceneDelegate, UIDocumentPickerDelegate {
   /// 前置条件 = window?.rootViewController 已是 FlutterViewController，不满足
   /// 时静默返回、等下一次生命周期回调再试。旧实现里 files 通道有一次
   /// willConnect 同步尝试，属历史化石（它早于重试机制诞生），本轮统一去掉：
-  /// 四条通道节奏一致 = willConnect 跳一拍主线程首试 + didBecomeActive 兜底。
+  /// 各通道节奏一致 = willConnect 跳一拍主线程首试 + didBecomeActive 兜底。
   private func mountChannelsIfNeeded() {
     guard let controller = window?.rootViewController as? FlutterViewController else {
       return
@@ -191,6 +228,30 @@ class SceneDelegate: FlutterSceneDelegate, UIDocumentPickerDelegate {
         WidgetCenter.shared.reloadAllTimelines()
       }
       result(saved)
+    default:
+      result(FlutterMethodNotImplemented)
+    }
+  }
+
+  /// 本地插件通道分发（Dart 侧桥接 lib/core/platform/local_plugins.dart）。
+  /// list 只读包内清单；open 把 rootViewController 交给插件框架的 C 入口呈现页面。
+  private func handleLocalPluginsCall(
+    _ call: FlutterMethodCall,
+    result: @escaping FlutterResult
+  ) {
+    switch call.method {
+    case "list":
+      result(LocalPluginHost.listForChannel())
+    case "open":
+      guard
+        let arguments = call.arguments as? [String: Any],
+        let id = arguments["id"] as? String,
+        let controller = window?.rootViewController
+      else {
+        result(false)
+        return
+      }
+      result(LocalPluginHost.open(id: id, from: controller))
     default:
       result(FlutterMethodNotImplemented)
     }

@@ -13,6 +13,7 @@
 		6C1B8C652D1F4A6E00A7E001 /* Settings.bundle in Resources */ = {isa = PBXBuildFile; fileRef = 6C1B8C642D1F4A6E00A7E001 /* Settings.bundle */; };
 		74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74858FAE1ED2DC5600515810 /* AppDelegate.swift */; };
 		7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */; };
+		7AD1A0012F0C000100000001 /* LocalPluginHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7AD1A0012F0C000100000002 /* LocalPluginHost.swift */; };
 		78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */ = {isa = PBXBuildFile; productRef = 78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */; };
 		7AD1A0012F0B000200000001 /* ParkingCountdownAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7AD1A0012F0B000100000002 /* ParkingCountdownAttributes.swift */; };
 		7AD1A0012F0B000200000002 /* ParkingCountdownLiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7AD1A0012F0B000100000003 /* ParkingCountdownLiveActivity.swift */; };
@@ -88,6 +89,8 @@
 		74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "Runner-Bridging-Header.h"; sourceTree = "<group>"; };
 		74858FAE1ED2DC5600515810 /* AppDelegate.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
+		7AD1A0012F0C000100000002 /* LocalPluginHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalPluginHost.swift; sourceTree = "<group>"; };
+		7AD1A0012F0C000100000003 /* embed_local_plugins.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = embed_local_plugins.sh; sourceTree = "<group>"; };
 		78E0A7A72DC9AD7400C4905E /* FlutterGeneratedPluginSwiftPackage */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = FlutterGeneratedPluginSwiftPackage; path = Flutter/ephemeral/Packages/FlutterGeneratedPluginSwiftPackage; sourceTree = "<group>"; };
 		7AD1A0012F0B000100000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		7AD1A0012F0B000100000002 /* ParkingCountdownAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ParkingCountdownAttributes.swift; sourceTree = "<group>"; };
@@ -214,6 +217,8 @@
 				1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */,
 				74858FAE1ED2DC5600515810 /* AppDelegate.swift */,
 				7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */,
+				7AD1A0012F0C000100000002 /* LocalPluginHost.swift */,
+				7AD1A0012F0C000100000003 /* embed_local_plugins.sh */,
 				7AD1A0012F0B000100000006 /* ParkingCountdownActivityController.swift */,
 				7AD1A0012F0B000800000007 /* Runner.entitlements */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
@@ -285,6 +290,7 @@
 				97C146EC1CF9000F007C117D /* Resources */,
 				9705A1C41CF9048500538489 /* Embed Frameworks */,
 				7AD1A0012F0B000300000004 /* Embed Foundation Extensions */,
+				7AD1A0012F0C000200000001 /* Embed Local Plugins */,
 				3B06AD1E1E4923F5004D2608 /* Thin Binary */,
 			);
 			buildRules = (
@@ -398,6 +404,21 @@
 			shellPath = /bin/sh;
 			shellScript = "/bin/sh \"$FLUTTER_ROOT/packages/flutter_tools/bin/xcode_backend.sh\" embed_and_thin";
 		};
+		7AD1A0012F0C000200000001 /* Embed Local Plugins */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+			);
+			name = "Embed Local Plugins";
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "\"$SRCROOT/Runner/embed_local_plugins.sh\"\n";
+		};
 		9740EEB61CF901F6004384FC /* Run Script */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;
@@ -450,6 +471,7 @@
 				74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
+				7AD1A0012F0C000100000001 /* LocalPluginHost.swift in Sources */,
 				7AD1A0012F0B000200000003 /* ParkingCountdownAttributes.swift in Sources */,
 				7AD1A0012F0B000200000004 /* ParkingCountdownActivityController.swift in Sources */,
 				7AD1A0012F0B000900000004 /* LunioWidgetSnapshotStore.swift in Sources */,

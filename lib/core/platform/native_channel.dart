@@ -1,10 +1,10 @@
-// 方法通道调用的统一降级守卫（lib/core/platform 五个原生桥共用）。
+// 方法通道调用的统一降级守卫（lib/core/platform 六个原生桥共用）。
 //
 // 职责只有一条：把「通道调用失败」翻译成调用方的哨兵值（false/null），
 // 并在唯一一个地方记一行日志。≈ Java 里把 RPC 客户端的异常翻译收在
 // 统一的代理/拦截器里，而不是每个调用点手写 try/catch。
 //
-// 此前这条策略手抄在五个桥（native_files / native_live_activities /
+// 此前这条策略手抄在六个桥（native_files / local_plugins / native_live_activities /
 // native_widgets / native_notification_settings / native_system_ui）的
 // 18 处 catch 子句里、且只有 native_files 记日志——载荷键改名、通道名
 // 拼错等契约漂移在运行时与「设备不支持」不可区分（9-26 架构审查三轮）。

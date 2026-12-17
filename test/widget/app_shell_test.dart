@@ -1,6 +1,7 @@
 // app_shell 域 widget 测试（共享夹具见 test/helpers/widget_app.dart）。
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:lunio/core/theme/lunio_theme.dart';
@@ -18,6 +19,39 @@ void main() {
     expect(find.text('提醒'), findsOneWidget);
     expect(find.text('记录'), findsOneWidget);
     expect(find.text('我的'), findsOneWidget);
+  });
+
+  testWidgets('app shell shows local plugin tab and opens it', (tester) async {
+    final calls = <MethodCall>[];
+    await pumpApp(
+      tester,
+      localPluginHandler: (call) async {
+        calls.add(call);
+        if (call.method == 'list') {
+          return [
+            {'id': 'sample', 'title': '扩展'},
+          ];
+        }
+        if (call.method == 'open') return true;
+        return null;
+      },
+    );
+
+    expect(find.text('扩展'), findsOneWidget);
+    // 插件 tab 排在固定入口之间（有加油入口时在「加油」后、无则直接在「我的」前）。
+    expect(
+      tester.getCenter(find.text('扩展')).dx,
+      greaterThan(tester.getCenter(find.text('记录')).dx),
+    );
+    expect(
+      tester.getCenter(find.text('扩展')).dx,
+      lessThan(tester.getCenter(find.text('我的')).dx),
+    );
+
+    await tester.tap(find.text('扩展'));
+    await tester.pumpAndSettle();
+    final openCall = calls.where((call) => call.method == 'open').single;
+    expect(openCall.arguments, {'id': 'sample'});
   });
 
 
