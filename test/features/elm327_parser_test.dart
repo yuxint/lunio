@@ -99,14 +99,14 @@ void main() {
   });
 
   group('parseProbeResponse 公式枚举四类', () {
-    test('油量 41 2F 60 → 30.7%（原始 37.6% 经满箱标定，ADR 0031）', () {
+    test('油量 41 2F 60 → 38.7%（原始 37.6% 经满箱标定，ADR 0031 临时零点）', () {
       final reading = parseProbeResponse(
         command: '012F',
         parseType: DiagnosticsParseType.fuelLevel,
         frameText: '41 2F 60 \r\r',
       ) as ObdValue;
-      expect(reading.percent!, closeTo(30.7317, 0.001));
-      expect(reading.display, '31%');
+      expect(reading.percent!, closeTo(38.7244, 0.001));
+      expect(reading.display, '39%');
     });
 
     test('油量满箱 41 2F EE → 100%（实测锚点 238）', () {
@@ -119,11 +119,22 @@ void main() {
       expect(reading.display, '100%');
     });
 
-    test('油量见底 41 2F 21 → 0%（储备锚点 33）', () {
+    test('油量 41 2F 4E/4F → 31%（旧标定 22% 的原始 78/79 字节，2026-12-17 临时修订）', () {
+      for (final frame in ['41 2F 4E \r\r', '41 2F 4F \r\r']) {
+        final reading = parseProbeResponse(
+          command: '012F',
+          parseType: DiagnosticsParseType.fuelLevel,
+          frameText: frame,
+        ) as ObdValue;
+        expect(reading.display, '31%');
+      }
+    });
+
+    test('油量见底 41 2F 06 → 0%（临时零点 6.26 字节）', () {
       final reading = parseProbeResponse(
         command: '012F',
         parseType: DiagnosticsParseType.fuelLevel,
-        frameText: '41 2F 21 \r\r',
+        frameText: '41 2F 06 \r\r',
       ) as ObdValue;
       expect(reading.percent, 0);
       expect(reading.display, '0%');
@@ -226,7 +237,7 @@ void main() {
         parseType: DiagnosticsParseType.fuelLevel,
         frameText: 'NO DATA\r41 2F 60 \r\r',
       ) as ObdValue;
-      expect(reading.percent!, closeTo(30.7317, 0.001));
+      expect(reading.percent!, closeTo(38.7244, 0.001));
     });
   });
 

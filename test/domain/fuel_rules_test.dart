@@ -29,44 +29,71 @@ void main() {
     });
   });
 
-  group('FuelRules.calibratedGaugePercent（ADR 0031 满箱标定）', () {
+  group('FuelRules.calibratedGaugePercent（ADR 0031 满箱标定，2026-12-17 临时零点）', () {
     test('满箱实测锚点：原始字节 238（0xEE）→ 100%', () {
       expect(
         FuelRules.calibratedGaugePercent(238 * 100 / 255),
         closeTo(100, 0.0001),
       );
-      // 略低于满箱锚点：237 字节按线性映射 99.512%，卡片仍取整 100%。
+      // 略低于满箱锚点：237 字节按线性映射 99.568%，卡片仍取整 100%。
       expect(
         FuelRules.calibratedGaugePercent(237 * 100 / 255),
-        closeTo(99.5122, 0.0001),
+        closeTo(99.5685, 0.0001),
       );
     });
 
-    test('见底/储备锚点：原始字节 33 及以下 → 0%', () {
+    test('临时零点（2026-12-17）：原始字节 6 及以下 → 0%', () {
       expect(
-        FuelRules.calibratedGaugePercent(33 * 100 / 255),
+        FuelRules.calibratedGaugePercent(6 * 100 / 255),
         closeTo(0, 0.0001),
       );
-      expect(FuelRules.calibratedGaugePercent(32 * 100 / 255), 0);
       expect(FuelRules.calibratedGaugePercent(0), 0);
+      expect(FuelRules.calibratedGaugePercent(7 * 100 / 255), closeTo(0.3193, 0.0001));
+      expect(
+        FuelRules.calibratedGaugePercent(33 * 100 / 255),
+        closeTo(11.5388, 0.0001),
+      );
     });
 
     test('中段线性映射（实测 0x60 / 0x30 / 0x36 / 0x2B）', () {
       expect(
         FuelRules.calibratedGaugePercent(96 * 100 / 255),
-        closeTo(30.7317, 0.0001),
+        closeTo(38.7244, 0.0001),
       );
       expect(
         FuelRules.calibratedGaugePercent(48 * 100 / 255),
-        closeTo(7.3171, 0.0001),
+        closeTo(18.0116, 0.0001),
       );
       expect(
         FuelRules.calibratedGaugePercent(54 * 100 / 255),
-        closeTo(10.2439, 0.0001),
+        closeTo(20.6007, 0.0001),
       );
       expect(
         FuelRules.calibratedGaugePercent(43 * 100 / 255),
-        closeTo(4.8780, 0.0001),
+        closeTo(15.8540, 0.0001),
+      );
+    });
+
+    test('2026-12-17 临时修订：旧标定 22% 的原始 78/79 字节 → 31%', () {
+      expect(
+        FuelRules.calibratedGaugePercent(78 * 100 / 255),
+        closeTo(30.9571, 0.0001),
+      );
+      expect(
+        FuelRules.calibratedGaugePercent(79 * 100 / 255),
+        closeTo(31.3886, 0.0001),
+      );
+      expect(
+        FuelRules.baselinePercentFromGauge(
+          FuelRules.calibratedGaugePercent(78 * 100 / 255),
+        ),
+        31,
+      );
+      expect(
+        FuelRules.baselinePercentFromGauge(
+          FuelRules.calibratedGaugePercent(79 * 100 / 255),
+        ),
+        31,
       );
     });
 

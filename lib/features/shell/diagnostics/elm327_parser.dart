@@ -216,7 +216,7 @@ ObdReading parseProbeResponse({
       }
       // 原始浮子位置 = A × 100 / 255（实测 41 2F 60 → 37.6471%），再经
       // 满箱标定折算成加油页的可用油量口径（ADR 0031：满箱 238→100%，
-      // 见底 33→0%，0x60 → 30.73%）。display 取整（2026-11-18 拍板：
+      // 2026-12-17 临时零点 6.26 字节→0%，0x60 → 38.72%）。display 取整（2026-11-18 拍板：
       // 信息卡百分比保留整数），percent 保留精度供同步取整与染色计算。
       final rawPercent = a * 100 / 255;
       final percent = FuelRules.calibratedGaugePercent(rawPercent);
