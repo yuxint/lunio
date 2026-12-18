@@ -459,7 +459,7 @@ iOS 16.2+ 上停车倒计时另有系统托管的常驻实时卡片（锁屏 + �
 
 > 我的页「数据与工具」区行序（ADR 0028）：设置、备份数据（行尾"备份"，原"导出"）、恢复数据、清空数据、进入诊断页（诊断开关开才显示）、手动日期（开发者模式专属）；费用统计行已删（记录页头部汇总行是既有入口）。
 
-> 本地插件入口：安装包嵌入本地插件清单（`local_plugins.json`）时，底部导航在「加油」后、「我的」前追加清单声明的插件 tab，点击经 `LocalPlugins.open` 打开原生插件页面；未嵌入时无变化，设置页不再列插件入口。本地插件由构建阶段从 Git 忽略的 `ios/LocalPlugins/<id>/` 目录嵌入（每插件含 `manifest.json`、`Frameworks/`、`Resources/` 与可选 `Info.plist` 片段）；插件系统声明（权限、URL scheme、后台模式等）由本地插件脚本在 enable 时合并进源码 `ios/Runner/Info.plist`、disable 时按备份精确还原（加载后被手工改过则拒绝覆盖），构建阶段不处理 Info.plist；卸载插件后下一次构建自动清理 App 产物里嵌入的框架与资源。
+> 本地插件入口：安装包嵌入本地插件清单（`local_plugins.json`）时，底部导航在「加油」后、「我的」前追加清单声明的插件 tab，点击经 `LocalPlugins.open` 打开原生插件页面；未嵌入时无变化，设置页不再列插件入口。本地插件由构建阶段从 Git 忽略的 `ios/LocalPlugins/<id>/` 目录嵌入（每插件含 `manifest.json`、`Frameworks/`、`Resources/` 与可选 `Info.plist` 片段）；插件系统声明（权限、URL scheme、后台模式等）由本地插件脚本在 enable 时合并进源码 `ios/Runner/Info.plist`、disable 时按备份精确还原（加载后被手工改过则拒绝覆盖），构建阶段不处理 Info.plist；卸载插件后下一次构建自动清理 App 产物里嵌入的框架与资源。冷启动 URL 属于本地插件 scheme 时，`LocalPluginSceneBridge` 会先向 Flutter 认领本次连接，Flutter 不再把插件链接当页面路由；`lunio:///reminders` 小组件深链仍由 Flutter 处理。
 
 ## 6. 主壳层与通知同步引擎
 

@@ -21,6 +21,7 @@
 //   - local_plugin_handle_url(const char *url)（可选，schemes 匹配时调用）
 import Darwin
 import Foundation
+import Flutter
 import UIKit
 
 private struct LocalPluginDescriptor: Decodable {
@@ -145,5 +146,28 @@ enum LocalPluginHost {
     return ProcessInfo.processInfo.isOperatingSystemAtLeast(
       OperatingSystemVersion(majorVersion: major, minorVersion: minor, patchVersion: patch)
     )
+  }
+}
+
+/// Flutter 场景生命周期桥：冷启动时先认领本地插件的 URL。
+///
+/// Flutter 默认会把 `scene(_:willConnectTo:options:)` 的 `connectionOptions`
+/// 当成深链交给 Dart 路由。插件 scheme URL（例如 `demo://start`）冷启动时
+/// 会被 go_router 当成页面路径并显示 `page not found`，插件页面关闭后就会
+/// 露出这个错误页。
+/// Flutter 的场景回调约定：任一插件在 `willConnect` 返回 true 后，Flutter
+/// 跳过本次启动的自动深链处理。这里只在启动 URL 全部属于本地插件 scheme
+/// 时返回 true，`lunio:///reminders` 小组件深链仍由 Flutter 正常处理。
+/// 真正的插件 URL 分发仍由 `SceneDelegate` 完成，本桥只负责认领。
+final class LocalPluginSceneBridge: NSObject, FlutterSceneLifeCycleDelegate {
+  func scene(
+    _ scene: UIScene,
+    willConnectTo session: UISceneSession,
+    options connectionOptions: UIScene.ConnectionOptions?
+  ) -> Bool {
+    guard let urls = connectionOptions?.urlContexts.map(\.url), !urls.isEmpty else {
+      return false
+    }
+    return urls.allSatisfy { LocalPluginHost.handlesURL($0) }
   }
 }
