@@ -29,17 +29,19 @@ void main() {
     final repos = testRepository(database);
     carId = await repos.insertCarForTest(defaultCar());
     diagnostics = repos.diagnosticsRepository;
-    container = ProviderContainer(overrides: [
-      appDatabaseProvider.overrideWithValue(database),
-      builtInCatalogRepositoryProvider.overrideWithValue(
-        BuiltInCatalogRepository(
-          database,
-          loadBuiltInVehicleCatalog: () async =>
-              loadBuiltInVehicleCatalogForTest(),
-          ensureProbes: () => diagnostics.ensureBuiltInProbes(),
+    container = ProviderContainer(
+      overrides: [
+        appDatabaseProvider.overrideWithValue(database),
+        builtInCatalogRepositoryProvider.overrideWithValue(
+          BuiltInCatalogRepository(
+            database,
+            loadBuiltInVehicleCatalog: () async =>
+                loadBuiltInVehicleCatalogForTest(),
+            ensureProbes: () => diagnostics.ensureBuiltInProbes(),
+          ),
         ),
-      ),
-    ]);
+      ],
+    );
   });
 
   tearDown(() async {
@@ -47,21 +49,28 @@ void main() {
     await database.close();
   });
 
-  test('读侧 await bootstrap：首帧即读到该车内置七条种子', () async {
+  test('读侧 await bootstrap：首帧即读到该车内置八条种子', () async {
     final probes = await container.read(
       diagnosticsProbesProvider(carId).future,
     );
-    expect(probes, hasLength(7));
-    expect(probes.map((p) => p.name).toList(), ['油量', '水温', '电压', '短期燃油修正', '长期燃油修正', 'CVT 油温', '里程表']);
+    expect(probes, hasLength(8));
+    expect(probes.map((p) => p.name).toList(), [
+      '油量',
+      '水温',
+      '电压',
+      '适配器电压',
+      '短期燃油修正',
+      '长期燃油修正',
+      'CVT 油温',
+      '里程表',
+    ]);
     expect(probes.every((p) => p.isBuiltIn), isTrue);
     expect(probes.every((p) => p.carId == carId), isTrue);
   });
 
   test('写点直失效：写库后读侧缓存不变，逐出后才可见新值', () async {
-    final first = await container.read(
-      diagnosticsProbesProvider(carId).future,
-    );
-    expect(first, hasLength(7));
+    final first = await container.read(diagnosticsProbesProvider(carId).future);
+    expect(first, hasLength(8));
     await diagnostics.saveProbe(
       DiagnosticsProbe(carId: carId, name: '进气温度', command: '010F'),
     );
@@ -76,15 +85,13 @@ void main() {
     final second = await container.read(
       diagnosticsProbesProvider(carId).future,
     );
-    expect(second, hasLength(8));
+    expect(second, hasLength(9));
     expect(second.last.name, '进气温度');
   });
 
   test('不随车辆数据纪元重算（写点直失效模型）', () async {
-    final first = await container.read(
-      diagnosticsProbesProvider(carId).future,
-    );
-    expect(first, hasLength(7));
+    final first = await container.read(diagnosticsProbesProvider(carId).future);
+    expect(first, hasLength(8));
     container.read(vehicleDataEpochProvider.notifier).bump();
     final second = await container.read(
       diagnosticsProbesProvider(carId).future,

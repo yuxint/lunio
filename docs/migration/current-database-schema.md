@@ -12,7 +12,7 @@ asset `schemaVersion` 当前为 `1`；数据库 `schemaVersion` 为 `6`
 
 - 当前数据库：`schemaVersion = 7`。
 - 全新安装走 `createAll` 建全部表，然后 bootstrap 从 asset
-  目录灌入车型目录与默认保养模板，并按车幂等对账写入内置七条检测点
+  目录灌入车型目录与默认保养模板，并按车幂等对账写入内置八条检测点
   种子（ADR 0021 修订节）。
 - 纯增量变更（新增表/列）走 `onUpgrade` 增量迁移，老库原地升级、
   存量数据保留：v2→v3 只建 `fuel_records` 表；v3→v4 建
@@ -331,8 +331,10 @@ asset `schemaVersion` 当前为 `1`；数据库 `schemaVersion` 为 `6`
 
 业务注意：
 
-- 内置七条种子（油量 `012F`/水温 `0167`（解析类型 `coolantTempAux`）/
+- 内置八条种子（油量 `012F`/水温 `0167`（解析类型 `coolantTempAux`）/
   电压 `0142`（`moduleVoltage`，2026-11-20 换源；此前 `ATRV`）/
+  适配器电压 `probe:adapterVoltage`（命令 `ATRV`、解析类型 `voltageText`，
+  2026-12-20 ADR 0032 增；半连接时电压卡数据源）/
   短期与长期燃油修正 `0106`/`0107`/CVT 油温 `222301`/里程表 `01A6`）
   按车播种：新增车辆时播种、bootstrap 按车补缺失；**只补缺失、不纠偏
   用户编辑**，种子集合外内置 key 清理、自定义行不碰。
@@ -391,9 +393,9 @@ asset `schemaVersion` 当前为 `1`；数据库 `schemaVersion` 为 `6`
 ## 删除和恢复边界
 
 - 删除车辆在仓库事务里级联删除该车检测点（每车一套，ADR 0021 修订节）。
-- 清空数据会删除 `app_preferences`、记录项、记录、车辆内保养项目、加油预测设置、加油记录、检测点（含内置行）和车辆。清空后没有车，内置七条不再全局重灌；下次新增车辆时按车播种。
+- 清空数据会删除 `app_preferences`、记录项、记录、车辆内保养项目、加油预测设置、加油记录、检测点（含内置行）和车辆。清空后没有车，内置八条不再全局重灌；下次新增车辆时按车播种。
 - 清空数据不删除 `vehicle_models` 或 `vehicle_default_maintenance_items`；bootstrap 会按内置 JSON 目录同步车型和默认项目。
-- 恢复备份是 replace-import：先清空当前业务数据（含加油记录与检测点），再恢复备份内容，失败整体回滚。检测点内置七条由每车 bootstrap 重建；自定义项由备份 `diagnosticsProbes` 段按 `carId` 重映射重插（ADR 0021 修订节，行 id 重新生成）。
+- 恢复备份是 replace-import：先清空当前业务数据（含加油记录与检测点），再恢复备份内容，失败整体回滚。检测点内置八条由每车 bootstrap 重建；自定义项由备份 `diagnosticsProbes` 段按 `carId` 重映射重插（ADR 0021 修订节，行 id 重新生成）。
 
 ## 备份契约边界
 
@@ -422,7 +424,7 @@ docs/adr/0022）；除此之外的版本直接拒绝，不做旧版本字段回�
 - `fuelRecords`（加油流水：条目不带 id，恢复时重新生成雪花 ID）
 - `diagnosticsProbes`（v5，自定义检测点：条目 { carId, name, command,
   parseType, enabled, refreshIntervalSeconds, header, sync }，不带自身
-  id / catalogKey——内置七条不进备份、恢复后由每车 bootstrap 重建；
+  id / catalogKey——内置八条不进备份、恢复后由每车 bootstrap 重建；
   carId 恢复时重映射；启停/刷新间隔是用户数据，随段导出）
 
 备份不包含：

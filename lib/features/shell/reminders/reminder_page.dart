@@ -136,9 +136,7 @@ class ReminderPreviewPageState extends ConsumerState<ReminderPreviewPage> {
                   orElse: () => null,
                 );
                 if (probes != null) {
-                  connection.setBackgroundProbes(
-                    _coreProbesOf(probes),
-                  );
+                  connection.setBackgroundProbes(_coreProbesOf(probes));
                 }
                 final fuelProbe = probes == null
                     ? null
@@ -160,7 +158,8 @@ class ReminderPreviewPageState extends ConsumerState<ReminderPreviewPage> {
                       actionLabel: '更新里程',
                       onAction: () =>
                           showQuickMileageUpdateSheet(context, ref, car),
-                      secondaryAction: diagnosticsEnabled && lastObdDeviceId != null
+                      secondaryAction:
+                          diagnosticsEnabled && lastObdDeviceId != null
                           ? ObdQuickConnectButton(
                               phase: state.phase,
                               onTap: () =>
@@ -180,20 +179,23 @@ class ReminderPreviewPageState extends ConsumerState<ReminderPreviewPage> {
                         coolantProbe != null) ...[
                       const SizedBox(height: 12),
                       ObdReadingsCard(
-                        fuelDisplay: switch (
-                            connection.liveReadingFor(fuelProbe)?.reading) {
+                        fuelDisplay: switch (connection
+                            .liveReadingFor(fuelProbe)
+                            ?.reading) {
                           final ObdValue v => v.display,
                           _ => null,
                         },
-                        coolantDisplay: switch (
-                            connection.liveReadingFor(coolantProbe)?.reading) {
+                        coolantDisplay: switch (connection
+                            .liveReadingFor(coolantProbe)
+                            ?.reading) {
                           final ObdValue v => v.display,
                           _ => null,
                         },
-                        coolantTone: switch (
-                            connection.liveReadingFor(coolantProbe)?.reading) {
+                        coolantTone: switch (connection
+                            .liveReadingFor(coolantProbe)
+                            ?.reading) {
                           ObdValue(:final celsius?) =>
-                              DiagnosticsRules.coolantTempTone(celsius),
+                            DiagnosticsRules.coolantTempTone(celsius),
                           _ => null,
                         },
                         // 手动刷新 = 直显当前状态（油量不过门限，2026-11-21 拍板）。
@@ -232,15 +234,17 @@ class ReminderPreviewPageState extends ConsumerState<ReminderPreviewPage> {
     );
   }
 
-  /// 「连接OBD」按钮点击（ADR 0027）：绿=断开；黄=无效果；白/红=直连
-  /// 设备记忆（不落扫描）。失败 toast 错误文案（Disconnected 事件经流
-  /// 递送，让一拍再读 statusError）。
+  /// 「连接OBD」按钮点击（ADR 0027 + 2026-12-20 半连接拍板）：绿（全连接）
+  /// 与黄（半连接）=断开；连接中/扫描中无效果；白/红=直连设备记忆（不落
+  /// 扫描）。失败 toast 错误文案（Disconnected 事件经流递送，让一拍再读
+  /// statusError）。
   Future<void> _handleObdConnectTap(
     BuildContext context,
     DiagnosticsConnectionController connection,
   ) async {
     final phase = connection.state.phase;
-    if (phase == DiagnosticsConnectionPhase.connected) {
+    if (phase == DiagnosticsConnectionPhase.connected ||
+        phase == DiagnosticsConnectionPhase.halfConnected) {
       await connection.disconnectManually();
       return;
     }
@@ -399,7 +403,6 @@ class _QuickMileageForm extends StatefulWidget
 
 class _QuickMileageFormState extends State<_QuickMileageForm>
     with FormSheetHandleHost<_QuickMileageForm> {
-
   @override
   Widget build(BuildContext context) {
     return Column(

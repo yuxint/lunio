@@ -27,9 +27,10 @@ import '../features/shell/records/cost_stats_page.dart';
 /// → 当前所在页面保持不变。不要把它挪进任何 Widget/Provider 内部。
 final appRouter = buildAppRouter();
 
-/// 构建 GoRouter 实例。四个 GoRoute 对应底部导航的入口（selectedIndex
-/// 语义：0=提醒 1=记录 2=加油 3=我的，加油项是否显示由 AppShell 按开关
-/// 决定），另有一个 pushed 子页 /cost-stats（费用统计）。
+/// 构建 GoRouter 实例。底部导航入口的 selectedIndex 语义：0=提醒
+/// 1=记录 2=加油 3=我的 4=诊断（加油/诊断两项是否显示由 AppShell 按
+/// 开关与 OBD 连接相位决定）；另有 pushed 子页 /cost-stats（费用统计）、
+/// /diagnostics（车辆诊断）与 /settings（设置）。
 GoRouter buildAppRouter() {
   return GoRouter(
     // 冷启动后的初始页面：提醒页（产品默认首屏）。可用 dart-define 覆盖
@@ -58,6 +59,13 @@ GoRouter buildAppRouter() {
             const NoTransitionPage(child: AppShell(selectedIndex: 2)),
       ),
       GoRoute(
+        // 诊断 tab（2026-12-20 拍板）：诊断开关开且已连接（全/半连接）时
+        // 原位替换底部「记录」tab；仍是 AppShell 壳层，带底部导航。
+        path: '/diagnostics-tab',
+        pageBuilder: (context, state) =>
+            const NoTransitionPage(child: AppShell(selectedIndex: 4)),
+      ),
+      GoRoute(
         path: '/me',
         pageBuilder: (context, state) =>
             const NoTransitionPage(child: AppShell(selectedIndex: 3)),
@@ -69,10 +77,9 @@ GoRouter buildAppRouter() {
         builder: (context, state) => const CostStatsPage(),
       ),
       GoRoute(
-        // 车辆诊断占位页（票 03）：同 pushed 子页形态，入口在"我的"页
-        // 「进入诊断页」行（诊断开关开才显示，ADR 0028）与提醒页油量
-        // 水温信息卡（已连接时，ADR 0027）。路由本身常驻，与 /fuel 的
-        // 常驻路由同打法。
+        // 车辆诊断 pushed 子页（不带底部导航）：入口在"我的"页「进入诊
+        // 断页」行（诊断开关开才显示，ADR 0028）与提醒页油量水温信息
+        // 卡（全连接时，ADR 0027）。未连接时也从「我的」页可进。
         path: '/diagnostics',
         builder: (context, state) => const DiagnosticsPage(),
       ),

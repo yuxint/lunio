@@ -5,10 +5,10 @@
 //   （冷启动磨损窗口）→ 50-80 黄（升温中）→ 80-100 绿（最佳工作
 //   状态；一般汽油机最佳 85-95、本田 L15 社区共识 88-100，本车实测
 //   86/95℃）→ 100-105 黄（风扇启动区间缓冲）→ >105 红（真过热）。
-// - 电压（2026-11-20 起口径 = `0142` ECM 模块电压；此前是 ATRV，读数
-//   系统性低 0.8V）：<11.5 红（严重亏电）→ 11.5~15.5 绿（不充电 12.4、
-//   常充 14.5~14.7、冷车高充 15.2~15.3）→ >15.5 红（过充/调压器故障）。
-//   上界 2026-11-21 由 14.8 上调到 15.5，依据见方法注释。
+// - 电压双源（2026-12-20 拍板）：单张「电压」卡按 ECU 是否在线选源。
+//   全连接 = `0142` ECM 模块电压：<11.5 红 → 11.5~15.5 绿 → >15.5 红；
+//   半连接 = `ATRV` 适配器电压：按实测固定的 -0.8V 偏差平移阈值
+//   （<10.7 红 → 10.7~14.7 绿 → >14.7 红）。依据见各方法注释。
 // - 燃油修正（染色基准 = LTFT 长期修正，STFT 秒级抖动不做基准）：
 //   ±10% 内绿 → ±10~15% 黄 → 超 ±15% 红（老化信号，ECU ±25% 左右设码）。
 // - 油量卡不染色。
@@ -78,6 +78,21 @@ class DiagnosticsRules {
     return DiagnosticsReadingTone.danger;
   }
 
+  /// 适配器电压（ATRV）色档（2026-12-20 拍板）：ATRV 是适配器自身 ADC
+  /// 在 OBD 口取样，同刻配对实测系统性低于 ECM 模块电压 0.75~0.85V
+  /// （取中值 0.8V 平移 [`batteryVoltageTone`]）：<10.7 红 → 10.7~14.7
+  /// 绿 → >14.7 红。若不平移，真实 12.2V 会被 ATRV 的 11.4V 按 11.5
+  /// 阈值误判红档。
+  static DiagnosticsReadingTone adapterVoltageTone(double volts) {
+    if (volts < 10.7) {
+      return DiagnosticsReadingTone.danger;
+    }
+    if (volts <= 14.7) {
+      return DiagnosticsReadingTone.normal;
+    }
+    return DiagnosticsReadingTone.danger;
+  }
+
   /// CVT 油温色档（2026-11-18 用户拍板五段，与水温同「绿区浮动」模
   /// 型）：<60 红 / 60-75 黄 / 75-95 绿（CVT 油液最佳润滑区间 70-90、
   /// 本田城市工况常见 80-100）/ 95-115 黄 / >115 红（过热保护 ~120
@@ -123,5 +138,14 @@ class DiagnosticsRules {
     }
     final numberPart = text.substring(0, text.length - unit.length).trim();
     return double.tryParse(numberPart);
+  }
+
+  /// 是否适配器级检测点（2026-12-20 半连接拍板）：指令规整（去空白 +
+  /// 大写）后以 `AT` 开头。适配器级探针由 ELM 芯片直接应答，不依赖
+  /// ECU（如 `ATRV` 适配器电压），半连接时仍可持续轮询；其余车辆
+  /// 检测点在半连接时暂停轮询、卡片显示「需 ECU」或旧值「上次读数」。
+  static bool isAdapterLevelCommand(String command) {
+    final normalized = command.replaceAll(RegExp(r'\s+'), '').toUpperCase();
+    return normalized.startsWith('AT');
   }
 }

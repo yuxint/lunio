@@ -1,5 +1,5 @@
 // 车辆诊断仓库（DiagnosticsRepository）：检测点表（diagnostics_probes，
-// ADR 0021）的唯一读写出口，外加每车内置七条种子的 bootstrap 幂等对账。
+// ADR 0021）的唯一读写出口，外加每车内置八条种子的 bootstrap 幂等对账。
 //
 // ≈ Java 里按域拆出的领域 Service：管一张按车分组的表（挂 carId——指令
 // 语义与车无关，但不同车的可用指令可能不同，ADR 0021 修订节）；删除车辆
@@ -63,6 +63,10 @@ class DiagnosticsRepository {
   /// 内置电压检测点 catalogKey（电压卡定位用，2026-11-17 ADR 0029）。
   static const builtInVoltageKey = 'probe:voltage';
 
+  /// 内置适配器电压检测点 catalogKey（2026-12-20 半连接电压源）：
+  /// 半连接时单张「电压」卡改读它，全连接仍读 [builtInVoltageKey]。
+  static const builtInAdapterVoltageKey = 'probe:adapterVoltage';
+
   /// 内置短期燃油修正 catalogKey（燃油修正卡 STFT 小字定位用）。
   static const builtInStftKey = 'probe:stftBank1';
 
@@ -98,8 +102,11 @@ class DiagnosticsRepository {
   /// 10 会漏掉它；放 schema 层保证只跑一次，用户之后手改不会被覆盖。
   static const int defaultRefreshIntervalSeconds = 60;
 
-  /// 内置七条种子（ADR 0021 修订节 + ADR 0029 及修订节）：油量/水温/
-  /// 电压/短期燃油修正/长期燃油修正/CVT 油温/里程表。2026-11-16 起
+  /// 内置八条种子（ADR 0021 修订节 + ADR 0029 及修订节）：油量/水温/
+  /// 电压/适配器电压/短期燃油修正/长期燃油修正/CVT 油温/里程表。
+  /// 2026-12-20 新增适配器电压（ATRV）：半连接只轮询适配器级检测点，
+  /// 单张电压卡按 ECU 在线切源（0142 / ATRV），存量车由 bootstrap 补种。
+  /// 2026-11-16 起
   /// 水温内置改 `0167`（本车 0105 不支持，全量采集分析见
   /// docs/car_obd_link/docs/全量采集分析-2026-11-16.md）；存量车的
   /// 内置行在库里已是 0105，由用户在 App 内手动编辑迁移，bootstrap
@@ -129,6 +136,15 @@ class DiagnosticsRepository {
       name: '电压',
       command: '0142',
       parseType: domain.DiagnosticsParseType.moduleVoltage,
+    ),
+    // 适配器电压（2026-12-20 拍板）：ATRV 是适配器自身 ADC 读数，ECU
+    // 无响应（半连接）时仍能轮询，单张电压卡改读它并标「适配器」；
+    // 全连接时卡回 0142 权威源。两行都保留，用户可分别启停。
+    DiagnosticsProbeSeed(
+      catalogKey: builtInAdapterVoltageKey,
+      name: '适配器电压',
+      command: 'ATRV',
+      parseType: domain.DiagnosticsParseType.voltageText,
     ),
     // 燃油修正两条（2026-11-17 拍板转正，ADR 0029）：本车支持集含 06/
     // 07（11-12 实测 0106 = −1.6%、0107 = 0%）。染色基准 = LTFT（卡
@@ -168,7 +184,7 @@ class DiagnosticsRepository {
     ),
   ];
 
-  /// 某辆车的检测点全量列表：内置七条在前（按种子声明顺序）、自定义
+  /// 某辆车的检测点全量列表：内置八条在前（按种子声明顺序）、自定义
   /// 按 id 升序（雪花 id 时间有序 = 创建顺序）。诊断页列表与轮询的
   /// "启用检测点"快照共用这一份读取。
   Future<List<domain.DiagnosticsProbe>> listProbes(int carId) async {
@@ -261,15 +277,16 @@ class DiagnosticsRepository {
   /// 启停检测点。内置行也允许（唯一可变的内置字段）；轮询只发启用项。
   /// 行不存在时拒绝（ArgumentError，防编程错误）。
   Future<void> setProbeEnabled(int probeId, bool enabled) async {
-    final updated = await (database.update(
-      database.diagnosticsProbes,
-    )..where((row) => row.id.equals(probeId))).write(
-      DiagnosticsProbesCompanion(
-        enabled: Value(enabled),
-        syncStatus: Value(SyncStatus.pendingUpdate.name),
-        updatedAt: Value(DateTime.now().toIso8601String()),
-      ),
-    );
+    final updated =
+        await (database.update(
+          database.diagnosticsProbes,
+        )..where((row) => row.id.equals(probeId))).write(
+          DiagnosticsProbesCompanion(
+            enabled: Value(enabled),
+            syncStatus: Value(SyncStatus.pendingUpdate.name),
+            updatedAt: Value(DateTime.now().toIso8601String()),
+          ),
+        );
     if (updated == 0) {
       throw ArgumentError('Probe not found: $probeId');
     }
@@ -287,9 +304,9 @@ class DiagnosticsRepository {
     double? percent,
     required DateTime at,
   }) async {
-    await (database.update(database.diagnosticsProbes)..where(
-          (row) => row.id.equals(probeId),
-        )).write(
+    await (database.update(
+      database.diagnosticsProbes,
+    )..where((row) => row.id.equals(probeId))).write(
       DiagnosticsProbesCompanion(
         lastValue: Value(value),
         lastPercent: Value(percent),
@@ -315,7 +332,7 @@ class DiagnosticsRepository {
     )..where((row) => row.id.equals(probeId))).go();
   }
 
-  /// 内置七条种子的幂等对账（ADR 0021 修订节，每车一套）。并入
+  /// 内置八条种子的幂等对账（ADR 0021 修订节，每车一套）。并入
   /// bootstrap 总入口（BuiltInCatalogRepository.ensureBootstrapData 注入
   /// 调用）：遍历所有车辆，逐车补缺失内置、清理种子外内置 key。
   /// **只补缺失，不纠偏用户编辑**——内置行可改名称/指令/解析类型/间隔，
@@ -334,16 +351,14 @@ class DiagnosticsRepository {
     });
   }
 
-  /// 给一辆车播种内置七条（新增车辆收尾调用；bootstrap 也经上面的全量
+  /// 给一辆车播种内置八条（新增车辆收尾调用；bootstrap 也经上面的全量
   /// 入口走到这里）。幂等：已有 key 不动。
   Future<void> seedBuiltInProbesForCar(int carId) {
     return database.transaction(() => _ensureBuiltInProbesForCar(carId));
   }
 
   Future<void> _ensureBuiltInProbesForCar(int carId) async {
-    final targetKeys = {
-      for (final seed in builtInProbeSeeds) seed.catalogKey,
-    };
+    final targetKeys = {for (final seed in builtInProbeSeeds) seed.catalogKey};
     await (database.delete(database.diagnosticsProbes)..where(
           (row) =>
               row.carId.equals(carId) &
@@ -375,9 +390,8 @@ class DiagnosticsRepository {
           row,
     ];
     if (duplicates.isNotEmpty) {
-      await (database.delete(database.diagnosticsProbes)..where(
-            (row) => row.id.isIn(duplicates.map((r) => r.id).toList()),
-          ))
+      await (database.delete(database.diagnosticsProbes)
+            ..where((row) => row.id.isIn(duplicates.map((r) => r.id).toList())))
           .go();
     }
     for (final seed in builtInProbeSeeds) {

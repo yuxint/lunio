@@ -20,6 +20,8 @@ import '../../app/providers.dart';
 import '../../core/platform/local_plugins.dart';
 import '../../core/platform/native_system_ui.dart';
 import '../../core/theme/lunio_tokens.dart';
+import 'diagnostics/diagnostics_connection_controller.dart';
+import 'diagnostics/diagnostics_page.dart';
 import 'diagnostics/obd_runtime.dart';
 import 'fuel/fuel_page.dart';
 import 'fuel/fuel_prices.dart';
@@ -31,8 +33,11 @@ import 'reminders/widget_snapshot_controller.dart';
 import 'shared/shell_shared.dart';
 
 /// 主壳层组件。selectedIndex 是"固定 tab 位"：
-/// 0=提醒 1=记录 2=加油 3=我的。加油位只有在"加油预测"开关打开时
-/// 才出现在底部导航（路由常驻，关闭时本组件负责兜底重定向）。
+/// 0=提醒 1=记录 2=加油 3=我的 4=诊断（2026-12-20 拍板：诊断开关打开
+/// 且 OBD 全连接/半连接时，诊断原位替换底部「记录」tab；断开、关闭
+/// 开关或重启后恢复「记录」，在诊断 tab 上失活时兜底回提醒页）。
+/// 加油位只有在"加油预测"开关打开时才出现在底部导航（路由常驻，关闭
+/// 时本组件负责兜底重定向）。
 class AppShell extends ConsumerStatefulWidget {
   const AppShell({super.key, required this.selectedIndex});
 
@@ -68,7 +73,10 @@ class _AppShellState extends ConsumerState<AppShell>
       shellContext: () => mounted ? context : null,
     );
     _notificationSync.start();
-    _widgetSnapshot = WidgetSnapshotController(ref: ref, isAlive: () => mounted);
+    _widgetSnapshot = WidgetSnapshotController(
+      ref: ref,
+      isAlive: () => mounted,
+    );
     _widgetSnapshot.start();
     _refreshAndroidSystemNavigationInset();
   }
@@ -122,25 +130,16 @@ class _AppShellState extends ConsumerState<AppShell>
     if (fuelEnabled == true) {
       ref.watch(fuelPriceControllerProvider);
     }
-    // 兜底：加油 tab 只在开关打开时存在。开关关闭后若仍停在 /fuel
-    // （如冷启动恢复了旧路由），渲染提醒页内容并跳回 /me。
-    final selectedIndex = widget.selectedIndex;
-    final onDisabledFuel = selectedIndex == 2 && fuelEnabled == false;
-    final effectiveIndex = onDisabledFuel ? 0 : selectedIndex;
-    if (onDisabledFuel) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          if (context.mounted) {
-            context.go('/me');
-          }
-        }
-      });
-    }
+    final diagnosticsEnabled = ref
+        .watch(diagnosticsEnabledProvider)
+        .maybeWhen<bool?>(data: (value) => value, orElse: () => null);
+    final connection = ref.read(obdConnectionControllerProvider);
     final pages = [
       const ReminderPreviewPage(),
       const RecordsPreviewPage(),
       const FuelPreviewPage(),
       const ProfilePreviewPage(),
+      const DiagnosticsPage(showBack: false),
     ];
     final localPlugins = ref
         .watch(localPluginsProvider)
@@ -149,93 +148,141 @@ class _AppShellState extends ConsumerState<AppShell>
           orElse: () => const <LocalPlugin>[],
         );
 
-    return Scaffold(
-      backgroundColor: tokens.background,
-      body: SafeArea(child: pages[effectiveIndex]),
-      bottomNavigationBar: Padding(
-        padding: EdgeInsets.fromLTRB(
-          14,
-          0,
-          14,
-          12 + _androidThreeButtonNavigationInset,
-        ),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: tokens.surface.withValues(alpha: 0.88),
-            borderRadius: BorderRadius.circular(tokens.radiusXl),
-            border: Border.all(color: tokens.line.withValues(alpha: 0.9)),
-            boxShadow: [
-              BoxShadow(
-                color: tokens.ink.withValues(alpha: 0.16),
-                blurRadius: 46,
-                offset: const Offset(0, 16),
+    // 连接相位变化驱动诊断 tab 显隐与失活兜底；只重建导航/当前页。
+    return ListenableBuilder(
+      listenable: connection,
+      builder: (context, _) {
+        final phase = connection.state.phase;
+        final diagnosticsTabVisible =
+            diagnosticsEnabled == true &&
+            (phase == DiagnosticsConnectionPhase.connected ||
+                phase == DiagnosticsConnectionPhase.halfConnected);
+        // 兜底 1：加油 tab 只在开关打开时存在；关闭后若仍停在 /fuel
+        // （如冷启动恢复了旧路由），渲染提醒页并跳回 /me。
+        final selectedIndex = widget.selectedIndex;
+        final onDisabledFuel = selectedIndex == 2 && fuelEnabled == false;
+        // 兜底 2（2026-12-20）：诊断 tab 只在诊断开关开且全/半连接时存
+        // 在。在诊断 tab 上断开/链路掉线/关闭诊断开关后，原位恢复「记
+        // 录」并跳回提醒页（不留在已失效的诊断入口）。
+        final onInactiveDiagnostics =
+            selectedIndex == 4 && !diagnosticsTabVisible;
+        final effectiveIndex = onDisabledFuel || onInactiveDiagnostics
+            ? 0
+            : selectedIndex;
+        if (onDisabledFuel) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && context.mounted) {
+              context.go('/me');
+            }
+          });
+        } else if (onInactiveDiagnostics) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && context.mounted) {
+              context.go('/reminders');
+            }
+          });
+        }
+        return Scaffold(
+          backgroundColor: tokens.background,
+          body: SafeArea(child: pages[effectiveIndex]),
+          bottomNavigationBar: Padding(
+            padding: EdgeInsets.fromLTRB(
+              14,
+              0,
+              14,
+              12 + _androidThreeButtonNavigationInset,
+            ),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: tokens.surface.withValues(alpha: 0.88),
+                borderRadius: BorderRadius.circular(tokens.radiusXl),
+                border: Border.all(color: tokens.line.withValues(alpha: 0.9)),
+                boxShadow: [
+                  BoxShadow(
+                    color: tokens.ink.withValues(alpha: 0.16),
+                    blurRadius: 46,
+                    offset: const Offset(0, 16),
+                  ),
+                ],
               ),
-            ],
-          ),
-          child: Padding(
-            padding: const EdgeInsets.all(8),
-            child: Row(
-              children: [
-                _BottomNavItem(
-                  icon: Icons.home_repair_service_outlined,
-                  selectedIcon: Icons.home_repair_service,
-                  label: '提醒',
-                  selected: effectiveIndex == 0,
-                  onTap: () {
-                    dismissTransientUi(context);
-                    context.go('/reminders');
-                  },
+              child: Padding(
+                padding: const EdgeInsets.all(8),
+                child: Row(
+                  children: [
+                    _BottomNavItem(
+                      icon: Icons.home_repair_service_outlined,
+                      selectedIcon: Icons.home_repair_service,
+                      label: '提醒',
+                      selected: effectiveIndex == 0,
+                      onTap: () {
+                        dismissTransientUi(context);
+                        context.go('/reminders');
+                      },
+                    ),
+                    const SizedBox(width: 6),
+                    if (diagnosticsTabVisible)
+                      _BottomNavItem(
+                        icon: Icons.monitor_heart_outlined,
+                        selectedIcon: Icons.monitor_heart,
+                        label: '诊断',
+                        selected: effectiveIndex == 4,
+                        onTap: () {
+                          dismissTransientUi(context);
+                          context.go('/diagnostics-tab');
+                        },
+                      )
+                    else
+                      _BottomNavItem(
+                        icon: Icons.format_list_bulleted_outlined,
+                        selectedIcon: Icons.format_list_bulleted,
+                        label: '记录',
+                        selected: effectiveIndex == 1,
+                        onTap: () {
+                          dismissTransientUi(context);
+                          context.go('/records');
+                        },
+                      ),
+                    if (fuelEnabled == true) ...[
+                      const SizedBox(width: 6),
+                      _BottomNavItem(
+                        icon: Icons.local_gas_station_outlined,
+                        selectedIcon: Icons.local_gas_station,
+                        label: '加油',
+                        selected: effectiveIndex == 2,
+                        onTap: () {
+                          dismissTransientUi(context);
+                          context.go('/fuel');
+                        },
+                      ),
+                    ],
+                    for (final plugin in localPlugins) ...[
+                      const SizedBox(width: 6),
+                      _BottomNavItem(
+                        icon: Icons.extension_outlined,
+                        selectedIcon: Icons.extension,
+                        label: plugin.title,
+                        selected: false,
+                        onTap: () => _openLocalPlugin(context, plugin),
+                      ),
+                    ],
+                    const SizedBox(width: 6),
+                    _BottomNavItem(
+                      icon: Icons.person_outline,
+                      selectedIcon: Icons.person,
+                      label: '我的',
+                      selected: effectiveIndex == 3,
+                      onTap: () {
+                        dismissTransientUi(context);
+                        context.go('/me');
+                      },
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 6),
-                _BottomNavItem(
-                  icon: Icons.format_list_bulleted_outlined,
-                  selectedIcon: Icons.format_list_bulleted,
-                  label: '记录',
-                  selected: effectiveIndex == 1,
-                  onTap: () {
-                    dismissTransientUi(context);
-                    context.go('/records');
-                  },
-                ),
-                if (fuelEnabled == true) ...[
-                  const SizedBox(width: 6),
-                  _BottomNavItem(
-                    icon: Icons.local_gas_station_outlined,
-                    selectedIcon: Icons.local_gas_station,
-                    label: '加油',
-                    selected: effectiveIndex == 2,
-                    onTap: () {
-                      dismissTransientUi(context);
-                      context.go('/fuel');
-                    },
-                  ),
-                ],
-                for (final plugin in localPlugins) ...[
-                  const SizedBox(width: 6),
-                  _BottomNavItem(
-                    icon: Icons.extension_outlined,
-                    selectedIcon: Icons.extension,
-                    label: plugin.title,
-                    selected: false,
-                    onTap: () => _openLocalPlugin(context, plugin),
-                  ),
-                ],
-                const SizedBox(width: 6),
-                _BottomNavItem(
-                  icon: Icons.person_outline,
-                  selectedIcon: Icons.person,
-                  label: '我的',
-                  selected: effectiveIndex == 3,
-                  onTap: () {
-                    dismissTransientUi(context);
-                    context.go('/me');
-                  },
-                ),
-              ],
+              ),
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 

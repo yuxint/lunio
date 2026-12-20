@@ -45,9 +45,17 @@ import 'elm327_parser.dart' show ObdNoData, ObdValue;
 import 'obd_runtime.dart';
 import 'obd_session_log_sheet.dart';
 
-/// 车辆诊断页主组件。
+/// 车辆诊断页主组件。同一页面有两种壳：
+/// - pushed 子页 `/diagnostics`：默认形态，LunioTopBar 带返回键、无底部
+///   导航（「我的」页「进入诊断页」与提醒页信息卡入口，未连接也能进）；
+/// - 底部诊断 tab（`/diagnostics-tab` → AppShell selectedIndex=4，2026-
+///   12-20 拍板）：`showBack: false`，外层 AppShell 提供底部导航，进入
+///   时同样触发一次立即刷新。
 class DiagnosticsPage extends ConsumerStatefulWidget {
-  const DiagnosticsPage({super.key});
+  const DiagnosticsPage({super.key, this.showBack = true});
+
+  /// pushed 子页显示返回键；嵌入 AppShell 的诊断 tab 隐藏。
+  final bool showBack;
 
   @override
   ConsumerState<DiagnosticsPage> createState() => DiagnosticsPageState();
@@ -81,10 +89,11 @@ class DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
     // 时 start 内部守卫直接返回（App 级连接复用，不重连）。
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       await _connection.start();
-      // 默认间隔 60s（2026-11-21 起）：已连接复用的情况下不复位倒计时，
-      // 进页面可能看到最多一分钟前的值。补一次立即轮询把首屏刷新拉齐
-      // （未连接时 start 刚连上、本就是零倒计时，这次调用是空转）。
-      _connection.requestImmediatePoll();
+      // 进入诊断页即刷新一次（2026-12-20 拍板）：默认间隔 60s（2026-11-21
+      // 起），已连接复用时不复位倒计时，进页面可能看到最多一分钟前的值。
+      // manual=true：本次立即轮询的全量启用检测点里油量绕过门限直显原始
+      // 值并重置基准（等同手动刷新一次）；半连接时先重试 0100 握手。
+      _connection.requestImmediatePoll(manual: true);
     });
   }
 
@@ -128,11 +137,13 @@ class DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
   }
 
   /// 返回键（pushed 子页，LunioTopBar leading 位，费用统计页先例）。
-  Widget _backKey() => LunioIconButton(
-        icon: Icons.arrow_back_ios_new,
-        tooltip: '返回',
-        onPressed: () => context.pop(),
-      );
+  Widget? _backKey() => widget.showBack
+      ? LunioIconButton(
+          icon: Icons.arrow_back_ios_new,
+          tooltip: '返回',
+          onPressed: () => context.pop(),
+        )
+      : null;
 
   @override
   Widget build(BuildContext context) {
@@ -177,8 +188,7 @@ class DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
           _connection.setProbes(probes);
           return ListenableBuilder(
             listenable: _connection,
-            builder: (context, _) =>
-                _buildContent(context, probes, appliedCar),
+            builder: (context, _) => _buildContent(context, probes, appliedCar),
           );
         },
       );
@@ -234,6 +244,8 @@ class DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
     List<DiagnosticsProbe> probes,
     Car? appliedCar,
   ) {
+    final halfConnected =
+        _connection.state.phase == DiagnosticsConnectionPhase.halfConnected;
     final fuelProbe = _probeByCatalogKey(
       probes,
       DiagnosticsRepository.builtInFuelLevelKey,
@@ -246,71 +258,105 @@ class DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
       probes,
       DiagnosticsRepository.builtInVoltageKey,
     );
+    final adapterVoltageProbe = _probeByCatalogKey(
+      probes,
+      DiagnosticsRepository.builtInAdapterVoltageKey,
+    );
     final cvtProbe = _probeByCatalogKey(
       probes,
       DiagnosticsRepository.builtInCvtTempKey,
     );
+    // 电压双源单卡（2026-12-20 拍板）：全连接读内置「电压」0142，半连接
+    // 读内置「适配器电压」ATRV；管理页两条独立启停，诊断页始终只渲染
+    // 一张「电压」卡，标题行角标标出当前来源。
+    final activeVoltageProbe = halfConnected
+        ? adapterVoltageProbe
+        : voltageProbe;
+    final fuelSnapshot = fuelProbe == null
+        ? null
+        : _connection.readingFor(fuelProbe);
+    final coolantSnapshot = coolantProbe == null
+        ? null
+        : _connection.readingFor(coolantProbe);
+    final cvtSnapshot = cvtProbe == null
+        ? null
+        : _connection.readingFor(cvtProbe);
+    final voltageSnapshot = activeVoltageProbe == null
+        ? null
+        : _connection.readingFor(activeVoltageProbe);
+    // 半连接车辆检测点角标：从未有过有效值 → 「需 ECU」；有旧实时/持久
+    // 化值 → 「上次读数」（保留旧值、旧时间戳，不被半连接清空）。适配器级
+    // 检测点仍正常轮询，不加半连接角标。
+    String? halfVehicleBadge(ProbeReadingSnapshot? snapshot) {
+      if (!halfConnected) {
+        return null;
+      }
+      return snapshot == null ? '需 ECU' : '上次读数';
+    }
+
     final cards = <Widget>[
       if (fuelProbe != null && fuelProbe.enabled)
         _ReadingCard(
           title: fuelProbe.name,
-          snapshot: _connection.readingFor(fuelProbe),
+          snapshot: fuelSnapshot,
+          badge: halfVehicleBadge(fuelSnapshot),
         ),
       if (coolantProbe != null && coolantProbe.enabled)
         _ReadingCard(
           title: coolantProbe.name,
-          snapshot: _connection.readingFor(coolantProbe),
-          tone: _toneOf(
-            coolantProbe,
-            (v) {
-              final c = v.celsius ??
-                  DiagnosticsRules.parseDisplayNumber(v.display, '℃');
-              return c == null
-                  ? null
-                  : DiagnosticsRules.coolantTempTone(c.round());
-            },
-          ),
+          snapshot: coolantSnapshot,
+          badge: halfVehicleBadge(coolantSnapshot),
+          tone: _toneOf(coolantProbe, (v) {
+            final c =
+                v.celsius ??
+                DiagnosticsRules.parseDisplayNumber(v.display, '℃');
+            return c == null
+                ? null
+                : DiagnosticsRules.coolantTempTone(c.round());
+          }),
         ),
-      if (voltageProbe != null && voltageProbe.enabled)
+      if (activeVoltageProbe != null && activeVoltageProbe.enabled)
         _ReadingCard(
-          title: voltageProbe.name,
-          snapshot: _connection.readingFor(voltageProbe),
-          tone: _toneOf(
-            voltageProbe,
-            (v) {
-              final volts = v.volts ??
-                  DiagnosticsRules.parseDisplayNumber(v.display, 'V');
-              return volts == null
-                  ? null
-                  : DiagnosticsRules.batteryVoltageTone(volts);
-            },
-          ),
+          title: '电压',
+          snapshot: voltageSnapshot,
+          badge: halfConnected ? '适配器' : 'ECU',
+          tone: _toneOf(activeVoltageProbe, (v) {
+            final volts =
+                v.volts ?? DiagnosticsRules.parseDisplayNumber(v.display, 'V');
+            return volts == null
+                ? null
+                : halfConnected
+                ? DiagnosticsRules.adapterVoltageTone(volts)
+                : DiagnosticsRules.batteryVoltageTone(volts);
+          }),
         ),
       if (cvtProbe != null && cvtProbe.enabled)
         _ReadingCard(
           title: cvtProbe.name,
-          snapshot: _connection.readingFor(cvtProbe),
-          tone: _toneOf(
-            cvtProbe,
-            (v) {
-              final c = v.celsius ??
-                  DiagnosticsRules.parseDisplayNumber(v.display, '℃');
-              return c == null
-                  ? null
-                  : DiagnosticsRules.cvtOilTempTone(c.round());
-            },
-          ),
+          snapshot: cvtSnapshot,
+          badge: halfVehicleBadge(cvtSnapshot),
+          tone: _toneOf(cvtProbe, (v) {
+            final c =
+                v.celsius ??
+                DiagnosticsRules.parseDisplayNumber(v.display, '℃');
+            return c == null
+                ? null
+                : DiagnosticsRules.cvtOilTempTone(c.round());
+          }),
         ),
-      ...probes
-          .where((probe) =>
-              probe.enabled &&
-              probe.catalogKey == null)
-          .map(
-            (probe) => _CustomProbeCard(
-              probe: probe,
-              snapshot: _connection.readingFor(probe),
-            ),
-          ),
+      ...probes.where((probe) => probe.enabled && probe.catalogKey == null).map(
+        (probe) {
+          final snapshot = _connection.readingFor(probe);
+          final vehicleProbe =
+              halfConnected &&
+              !DiagnosticsRules.isAdapterLevelCommand(probe.command);
+          return _CustomProbeCard(
+            probe: probe,
+            snapshot: snapshot,
+            badge: vehicleProbe ? halfVehicleBadge(snapshot) : null,
+          );
+        },
+      ),
     ];
     return Column(
       children: [
@@ -366,10 +412,10 @@ class DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
   }
 
   /// 状态条（第一区，2026-11-19 拍板改版）：整卡可点分派连接/断开/
-  /// 重连（相位矩阵：已连接=断开、已断开=重连、未连接=start、扫描中/
-  /// 连接中无动作），右侧行尾只留进行性动作：已连接=放大刷新按钮（与
-  /// 提醒页信息卡同一份样式：26 号 refresh 图标、primary 色）、未连接/
-  /// 扫描中=选择设备、连接中/已断开无行尾。
+  /// 重连（相位矩阵：已连接/半连接=断开、已断开=重连、未连接=start、
+  /// 扫描中/连接中无动作），右侧行尾只留进行性动作：已连接/半连接=放大
+  /// 刷新按钮（与提醒页信息卡同一份样式：26 号 refresh 图标、primary
+  /// 色）、未连接/扫描中=选择设备、连接中/已断开无行尾。
   Widget _buildStatusCard(BuildContext context) {
     final tokens = Theme.of(context).extension<LunioTokens>()!;
     final state = _connection.state;
@@ -378,6 +424,10 @@ class DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
       DiagnosticsConnectionPhase.scanning => ('扫描中', LunioStatusTone.warning),
       DiagnosticsConnectionPhase.connecting => ('连接中', LunioStatusTone.warning),
       DiagnosticsConnectionPhase.connected => ('已连接', LunioStatusTone.normal),
+      DiagnosticsConnectionPhase.halfConnected => (
+        '半连接',
+        LunioStatusTone.warning,
+      ),
       DiagnosticsConnectionPhase.disconnected => (
         '已断开',
         LunioStatusTone.danger,
@@ -388,12 +438,14 @@ class DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
       DiagnosticsConnectionPhase.scanning => obdScanningHint,
       DiagnosticsConnectionPhase.connecting => '正在建立连接…',
       DiagnosticsConnectionPhase.connected => '已连接 · 正在轮询启用检测点',
+      DiagnosticsConnectionPhase.halfConnected => '适配器已连上，但 ECU 无响应（检查点火开关）',
       DiagnosticsConnectionPhase.disconnected => state.statusError ?? '连接已断开',
     };
     // 整卡点击分派（进行中相位无动作防误触，2026-11-19 拍板矩阵）。
     void onCardTap() {
       switch (state.phase) {
         case DiagnosticsConnectionPhase.connected:
+        case DiagnosticsConnectionPhase.halfConnected:
           unawaited(_connection.disconnectManually());
         case DiagnosticsConnectionPhase.disconnected:
         case DiagnosticsConnectionPhase.idle:
@@ -404,9 +456,9 @@ class DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
       }
     }
 
-    // 行尾动作（按相位显隐）：已连接=立即刷新（样式对齐提醒页信息卡
-    // IconButton refresh 26）；未连接/扫描中=选择设备（重开扫描 sheet
-    // 的再入口）；连接中/已断开无行尾（重连走整卡点击）。
+    // 行尾动作（按相位显隐）：已连接/半连接=立即刷新（样式对齐提醒页
+    // 信息卡 IconButton refresh 26）；未连接/扫描中=选择设备（重开扫描
+    // sheet 的再入口）；连接中/已断开无行尾（重连走整卡点击）。
     return LunioTappableCard(
       onTap: onCardTap,
       child: Row(
@@ -416,13 +468,13 @@ class DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
           Expanded(
             child: Text(
               hintText,
-              style: Theme.of(context)
-                  .textTheme
-                  .bodySmall
-                  ?.copyWith(color: tokens.muted),
+              style: Theme.of(
+                context,
+              ).textTheme.bodySmall?.copyWith(color: tokens.muted),
             ),
           ),
-          if (state.phase == DiagnosticsConnectionPhase.connected)
+          if (state.phase == DiagnosticsConnectionPhase.connected ||
+              state.phase == DiagnosticsConnectionPhase.halfConnected)
             IconButton(
               tooltip: '立即刷新',
               // 手动刷新 = 直显当前状态（油量不过门限，2026-11-21 拍板）。
@@ -450,7 +502,6 @@ class DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
       ),
     );
   }
-
 }
 
 /// 信息卡通用组件（2026-11-17 ADR 0029）：固定两段结构——标题行（标
@@ -463,6 +514,7 @@ class _ReadingCard extends StatelessWidget {
   const _ReadingCard({
     required this.title,
     required this.snapshot,
+    this.badge,
     this.tone,
   });
 
@@ -472,11 +524,13 @@ class _ReadingCard extends StatelessWidget {
   /// 读取调用（实时优先、持久化回退；null = 从未有过有效值 → 灰态）。
   final ProbeReadingSnapshot? snapshot;
 
+  /// 标题行来源/半连接角标（2026-12-20 拍板）：电压卡「适配器」/「ECU」；
+  /// 半连接时车辆检测点「需 ECU」（从未读到）或「上次读数」（保留旧值）。
+  final String? badge;
+
   /// 色档（null = 不染色，ink 色）。只对实时有效读数判定（见
   /// _toneOf）；celsius/volts 不持久化，回退显示自然不染。
   final DiagnosticsReadingTone? tone;
-
-
 
   @override
   Widget build(BuildContext context) {
@@ -502,9 +556,9 @@ class _ReadingCard extends StatelessWidget {
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                fontWeight: FontWeight.w800,
-                color: valueColor,
-              ),
+            fontWeight: FontWeight.w800,
+            color: valueColor,
+          ),
         ),
       ),
     ];
@@ -515,12 +569,16 @@ class _ReadingCard extends StatelessWidget {
           Row(
             children: [
               Text(title, style: Theme.of(context).textTheme.bodySmall),
+              if (badge != null) ...[
+                const SizedBox(width: 6),
+                _ProbeBadge(text: badge!),
+              ],
               const Spacer(),
               Text(
                 timeText,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: tokens.muted,
-                    ),
+                style: Theme.of(
+                  context,
+                ).textTheme.bodySmall?.copyWith(color: tokens.muted),
               ),
             ],
           ),
@@ -538,11 +596,15 @@ class _CustomProbeCard extends StatelessWidget {
   const _CustomProbeCard({
     required this.probe,
     required this.snapshot,
+    this.badge,
   });
 
   final DiagnosticsProbe probe;
 
   final ProbeReadingSnapshot? snapshot;
+
+  /// 半连接且车辆级指令：`需 ECU` / `上次读数`；适配器级指令为 null。
+  final String? badge;
 
   @override
   Widget build(BuildContext context) {
@@ -567,11 +629,16 @@ class _CustomProbeCard extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
+              if (badge != null) ...[
+                const SizedBox(width: 6),
+                _ProbeBadge(text: badge!),
+                const SizedBox(width: 6),
+              ],
               Text(
                 timeText,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: tokens.muted,
-                    ),
+                style: Theme.of(
+                  context,
+                ).textTheme.bodySmall?.copyWith(color: tokens.muted),
               ),
             ],
           ),
@@ -584,14 +651,42 @@ class _CustomProbeCard extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                        fontWeight: FontWeight.w800,
-                        color: isNoData ? tokens.subtle : tokens.ink,
-                      ),
+                    fontWeight: FontWeight.w800,
+                    color: isNoData ? tokens.subtle : tokens.ink,
+                  ),
                 ),
               ),
             ],
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// 信息卡标题行小角标（2026-12-20 拍板）。低对比中性底，不抢值行色档的
+/// 语义；用 `labelSmall` 保证与标题/时间戳同一 title 行不挤爆。
+class _ProbeBadge extends StatelessWidget {
+  const _ProbeBadge({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<LunioTokens>()!;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+      decoration: BoxDecoration(
+        color: tokens.surface2,
+        borderRadius: BorderRadius.circular(tokens.radiusSmall),
+        border: Border.all(color: tokens.line),
+      ),
+      child: Text(
+        text,
+        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+          color: tokens.muted,
+          fontWeight: FontWeight.w600,
+        ),
       ),
     );
   }

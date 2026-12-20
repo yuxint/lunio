@@ -455,12 +455,12 @@ void main() {
       await tester.tap(find.text('发送'));
       await rig.deliverChunks(tester);
       await tester.pump();
-      // 原始命令真的发出去了：内置电压探针 2026-11-20 起改发 0142，
-      // ATRV 不再出现在轮询里——手发这一次就是唯一一次（卡上 12.43V 是
-      // 轮询给的值，不能证明手发成功，发送计数才算数）。
+      // 原始命令真的发出去了：内置轮询 2026-12-20 起含「电压」0142 与
+      // 「适配器电压」ATRV 两条（全连接都轮询），所以计数为 1 次轮询 +
+      // 1 次手发 = 2；手发返回仍渲染在调试终端输出里。
       expect(
         rig.mock.sentCommands.where((command) => command == 'ATRV'),
-        hasLength(1),
+        hasLength(2),
       );
       expect(find.textContaining('11.2V'), findsWidgets);
 
@@ -535,12 +535,12 @@ void main() {
       await tester.tap(find.text('保存'));
       await tester.pumpAndSettle();
 
-      // 管理卡即时可见 + 库里第 8 行（内置七条 + 自定义一条）。
+      // 管理卡即时可见 + 库里第 9 行（内置八条 + 自定义一条）。
       expect(inProbeSheet(find.text('节气门')), findsOneWidget);
       final probes = await testRepository(
         database,
       ).diagnosticsRepository.listProbes(await appliedCarId(database));
-      expect(probes, hasLength(8));
+      expect(probes, hasLength(9));
       expect(probes.last.command, '012F', reason: '保存前归一（大写 + 去空白），落库即发送文本');
       expect(probes.last.refreshIntervalSeconds, 60);
       expect(find.text('检测点已保存'), findsOneWidget);
@@ -617,7 +617,7 @@ void main() {
       await tester.pumpAndSettle();
     });
 
-    testWidgets('内置卡片可编辑、无删除按钮（管理 sheet，内置七条）', (tester) async {
+    testWidgets('内置卡片可编辑、无删除按钮（管理 sheet，内置八条）', (tester) async {
       final database = AppDatabase.inMemory();
       addTearDown(database.close);
       final rig = DiagnosticsRig();
@@ -625,9 +625,9 @@ void main() {
       await pumpApp(tester, database: database, extraOverrides: rig.overrides);
 
       await openProbeManagementSheet(tester);
-      // 内置七条（油量/水温/电压/短期/长期/CVT 油温/里程表，ADR 0029
-      // 转正 + 2026-11-18 修订节升内置）。
-      expect(inProbeSheet(find.text('内置')), findsNWidgets(7));
+      // 内置八条（油量/水温/电压/适配器电压/短期/长期/CVT 油温/里程表，
+      // ADR 0029 转正 + 2026-11-18 修订节升内置 + 2026-12-20 适配器电压）。
+      expect(inProbeSheet(find.text('内置')), findsNWidgets(8));
       expect(inProbeSheet(find.text('删除')), findsNothing, reason: '内置不可删');
 
       // 第三张内置卡片（电压）可进编辑表单。
@@ -672,12 +672,12 @@ void main() {
       expect(find.text('确定删除 节气门？'), findsOneWidget);
 
       // 确认删除：确认框的「删除」在顶层路由（finder 顺序最后），卡片
-      // 消失、库行消失（剩内置七条）。
+      // 消失、库行消失（剩内置八条）。
       await tester.tap(find.text('删除').last);
       await tester.pumpAndSettle();
       expect(find.text('节气门'), findsNothing);
       final probes = await repo.listProbes(carId);
-      expect(probes, hasLength(7));
+      expect(probes, hasLength(8));
       await tester.tapAt(const Offset(20, 20));
       await tester.pumpAndSettle();
     });
@@ -1424,6 +1424,67 @@ void main() {
       }
 
       expect(await database.select(database.fuelPredictions).get(), isEmpty);
+      await leavePageAndFlush(tester);
+    });
+  });
+
+  group('半连接与电压双源（2026-12-20）', () {
+    testWidgets('ECU 无应答：半连接相位、只轮询适配器级、车辆检测点角标/双源电压', (tester) async {
+      final database = AppDatabase.inMemory();
+      addTearDown(database.close);
+      final rig = DiagnosticsRig();
+      rig.mock.responses['0100'] = rigResp('NO DATA\r\r>');
+      await seedDeveloperDiagnostics(database);
+      final diagnostics = testRepository(database).diagnosticsRepository;
+      final carId = await appliedCarId(database);
+      await diagnostics.ensureBuiltInProbes();
+      final probes = await diagnostics.listProbes(carId);
+      // 水温预置旧有效读数：半连接显示旧值 + 「上次读数」角标；其余车辆
+      // 检测点从未读到 → 灰态「—」+「需 ECU」角标。
+      final coolant = probes.firstWhere((p) => p.name == '水温');
+      await diagnostics.saveProbeReading(
+        coolant.id!,
+        value: '88℃',
+        at: DateTime(2026, 5, 19, 14, 0, 0),
+      );
+      await pumpApp(tester, database: database, extraOverrides: rig.overrides);
+      await openDiagnosticsPage(tester);
+      await rig.advanceUntil(tester, find.text('半连接'));
+      await rig.advanceUntil(tester, find.text('11.2V'));
+      await rig.drainPendingChunks(tester);
+
+      expect(find.text('半连接'), findsOneWidget);
+      expect(find.text('适配器已连上，但 ECU 无响应（检查点火开关）'), findsOneWidget);
+      // 适配器级 ATRV 照常读到并染色，电压卡角标标出来源为「适配器」。
+      expect(find.text('11.2V'), findsOneWidget);
+      expect(find.text('适配器'), findsOneWidget);
+      // 车辆检测点未轮询：旧水温（88℃ + 上次读数）；油量/CVT 灰态需 ECU。
+      expect(find.text('88℃'), findsOneWidget);
+      expect(find.text('上次读数'), findsOneWidget);
+      expect(find.text('需 ECU'), findsNWidgets(2));
+      expect(find.text('39%'), findsNothing);
+      expect(find.text('12.43V'), findsNothing);
+      expect(
+        rig.mock.sentCommands,
+        isNot(anyOf(contains('012F'), contains('0167'), contains('0142'))),
+      );
+
+      // ECU 上线后点立即刷新：半连接先重试 0100，成功升全连接，全量轮询
+      // 恢复、角标消失、电压卡切回 0142（12.43V）。
+      rig.mock.responses['0100'] = rigResp(
+        '41 00 90 18 80 11 \r41 00 B6 3C A8 13 \r41 00 90 18 80 03\r\r>',
+      );
+      await tester.tap(find.byTooltip('立即刷新'));
+      await tester.pump();
+      await rig.advanceUntil(tester, find.text('已连接'));
+      await rig.advanceUntil(tester, find.text('39%'));
+      await rig.drainPendingChunks(tester);
+      expect(find.text('已连接'), findsOneWidget);
+      expect(find.text('39%'), findsOneWidget);
+      expect(find.text('12.43V'), findsOneWidget);
+      expect(find.text('ECU'), findsOneWidget);
+      expect(find.text('需 ECU'), findsNothing);
+      expect(find.text('上次读数'), findsNothing);
       await leavePageAndFlush(tester);
     });
   });

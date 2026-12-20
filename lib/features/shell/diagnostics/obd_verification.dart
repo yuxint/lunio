@@ -25,10 +25,7 @@ const List<String> obdSupportQueries = [
 
 /// 解一个支持位图帧 → 支持的 PID 集合。响应可多 ECU（按请求 service/PID
 /// 逐行取位图并求并集）；帧里的 `039`/`0:` 等杂项由 extractHexBytes 跳过。
-Set<int> decodeSupportedPids(
-  String frame, {
-  required String sentCommand,
-}) {
+Set<int> decodeSupportedPids(String frame, {required String sentCommand}) {
   final command = normalizeObdCommand(sentCommand);
   if (command.length < 4) {
     return const {};
@@ -39,9 +36,7 @@ Set<int> decodeSupportedPids(
   final result = <int>{};
   for (final line in obdFrameLines(frame, sentCommand: command)) {
     final bytes = extractHexBytes(line);
-    if (bytes.length < 6 ||
-        bytes[0] != responseService ||
-        bytes[1] != pid) {
+    if (bytes.length < 6 || bytes[0] != responseService || bytes[1] != pid) {
       continue;
     }
     for (var byteIndex = 0; byteIndex < 4; byteIndex++) {
@@ -59,11 +54,13 @@ Set<int> decodeSupportedPids(
 /// 已在轮询的内置探针指令（2026-11-18 更名：语义从「信息卡内置」扩
 /// 为「内置轮询中」，燃油修正探针保留轮询但卡已撤下）——一键检测不
 /// 重复采集。镜像自 DiagnosticsRepository.builtInProbeSeeds，**公开
-/// 给契约测试对账**（种子改指令时红灯，0105→0167、ATRV→0142 历史形态）。
+/// 给契约测试对账**（种子改指令时红灯，0105→0167、ATRV→0142 历史形态；
+/// 2026-12-20 新增「适配器电压」ATRV 后重新入列）。
 const List<String> pollingBuiltInCommands = [
   '012F',
   '0167',
   '0142',
+  'ATRV',
   '0106',
   '0107',
   '222301',

@@ -56,10 +56,7 @@ void main() {
       for (final type in DiagnosticsParseType.values) {
         expect(DiagnosticsParseType.byWire(type.wire), same(type));
       }
-      expect(
-        () => DiagnosticsParseType.byWire('bogus'),
-        throwsArgumentError,
-      );
+      expect(() => DiagnosticsParseType.byWire('bogus'), throwsArgumentError);
     });
 
     test('实体校验：空名/空指令抛 ArgumentError', () {
@@ -78,7 +75,7 @@ void main() {
     test('saveProbe 新增自定义检测点并出现在列表自定义段', () async {
       final id = await diagnostics.saveProbe(customProbe());
       final probes = await diagnostics.listProbes(carId);
-      expect(probes, hasLength(8), reason: '7 内置 + 1 自定义');
+      expect(probes, hasLength(9), reason: '8 内置 + 1 自定义');
       final custom = probes.last;
       expect(custom.id, id);
       expect(custom.name, '进气温度');
@@ -91,9 +88,7 @@ void main() {
 
     test('saveProbe 拒收带 catalogKey 的实体（内置只能由种子产生）', () async {
       expect(
-        () => diagnostics.saveProbe(
-          customProbe(catalogKey: 'probe:fuelLevel'),
-        ),
+        () => diagnostics.saveProbe(customProbe(catalogKey: 'probe:fuelLevel')),
         throwsArgumentError,
       );
     });
@@ -125,9 +120,7 @@ void main() {
         throwsArgumentError,
       );
       expect(
-        () => diagnostics.updateProbe(
-          customProbe(name: '改名').copyWith(id: 42),
-        ),
+        () => diagnostics.updateProbe(customProbe(name: '改名').copyWith(id: 42)),
         throwsArgumentError,
       );
     });
@@ -135,14 +128,11 @@ void main() {
     test('deleteProbe 删自定义行；内置行与行不存在都拒绝', () async {
       final id = await diagnostics.saveProbe(customProbe());
       final builtIn = (await diagnostics.listProbes(carId)).first;
-      expect(
-        () => diagnostics.deleteProbe(builtIn.id!),
-        throwsArgumentError,
-      );
+      expect(() => diagnostics.deleteProbe(builtIn.id!), throwsArgumentError);
       expect(() => diagnostics.deleteProbe(42), throwsArgumentError);
       await diagnostics.deleteProbe(id);
       final probes = await diagnostics.listProbes(carId);
-      expect(probes, hasLength(7));
+      expect(probes, hasLength(8));
       expect(probes.where((p) => p.id == id), isEmpty);
     });
 
@@ -158,17 +148,14 @@ void main() {
     });
 
     test('listProbes 排序：内置按种子顺序在前、自定义按创建顺序在后', () async {
-      final firstId = await diagnostics.saveProbe(
-        customProbe(name: '甲'),
-      );
-      final secondId = await diagnostics.saveProbe(
-        customProbe(name: '乙'),
-      );
+      final firstId = await diagnostics.saveProbe(customProbe(name: '甲'));
+      final secondId = await diagnostics.saveProbe(customProbe(name: '乙'));
       final probes = await diagnostics.listProbes(carId);
       expect(probes.map((p) => p.name).toList(), [
         '油量',
         '水温',
         '电压',
+        '适配器电压',
         '短期燃油修正',
         '长期燃油修正',
         'CVT 油温',
@@ -176,8 +163,8 @@ void main() {
         '甲',
         '乙',
       ]);
-      expect(probes[7].id, firstId);
-      expect(probes[8].id, secondId);
+      expect(probes[8].id, firstId);
+      expect(probes[9].id, secondId);
     });
   });
 
@@ -218,7 +205,7 @@ void main() {
       final after = await diagnostics.listProbes(carId);
       final fuelAfter = after.firstWhere((p) => p.name == '油量');
       expect(fuelAfter.lastValue, isNull);
-      expect(after, hasLength(7));
+      expect(after, hasLength(8));
     });
 
     test('编辑检测点不丢最后读数（updateProbe 白名单写三业务字段）', () async {
@@ -229,9 +216,9 @@ void main() {
         percent: null,
         at: DateTime(2026, 11, 14, 8),
       );
-      final probe = (await diagnostics.listProbes(carId)).firstWhere(
-        (p) => p.id == probeId,
-      );
+      final probe = (await diagnostics.listProbes(
+        carId,
+      )).firstWhere((p) => p.id == probeId);
       await diagnostics.updateProbe(
         DiagnosticsProbe(
           id: probe.id,
@@ -241,9 +228,9 @@ void main() {
           parseType: probe.parseType,
         ),
       );
-      final after = (await diagnostics.listProbes(carId)).firstWhere(
-        (p) => p.id == probeId,
-      );
+      final after = (await diagnostics.listProbes(
+        carId,
+      )).firstWhere((p) => p.id == probeId);
       expect(after.name, '进气温度改');
       expect(after.lastValue, '42℃');
       expect(after.lastReadingAt, DateTime(2026, 11, 14, 8));
@@ -251,25 +238,45 @@ void main() {
   });
 
   group('种子对账（经 bootstrap 总入口）', () {
-    test('首启插入七条内置种子（幂等对账并入 ensureBootstrapData）', () async {
+    test('首启插入八条内置种子（幂等对账并入 ensureBootstrapData）', () async {
       await repos.catalogRepository.ensureBootstrapData();
       final probes = await diagnostics.listProbes(carId);
-      expect(probes, hasLength(7));
+      expect(probes, hasLength(8));
       expect(probes.map((p) => p.catalogKey), [
         'probe:fuelLevel',
         'probe:coolantTemp',
         'probe:voltage',
+        'probe:adapterVoltage',
         'probe:stftBank1',
         'probe:ltftBank1',
         'probe:cvtOilTemp',
         'probe:odometer',
       ]);
-      expect(probes.map((p) => p.name).toList(), ['油量', '水温', '电压', '短期燃油修正', '长期燃油修正', 'CVT 油温', '里程表']);
-      expect(probes.map((p) => p.command).toList(), ['012F', '0167', '0142', '0106', '0107', '222301', '01A6']);
+      expect(probes.map((p) => p.name).toList(), [
+        '油量',
+        '水温',
+        '电压',
+        '适配器电压',
+        '短期燃油修正',
+        '长期燃油修正',
+        'CVT 油温',
+        '里程表',
+      ]);
+      expect(probes.map((p) => p.command).toList(), [
+        '012F',
+        '0167',
+        '0142',
+        'ATRV',
+        '0106',
+        '0107',
+        '222301',
+        '01A6',
+      ]);
       expect(probes.map((p) => p.parseType), [
         DiagnosticsParseType.fuelLevel,
         DiagnosticsParseType.coolantTempAux,
         DiagnosticsParseType.moduleVoltage,
+        DiagnosticsParseType.voltageText,
         DiagnosticsParseType.fuelTrimPercent,
         DiagnosticsParseType.fuelTrimPercent,
         DiagnosticsParseType.cvtOilTemp,
@@ -278,7 +285,11 @@ void main() {
       expect(probes.every((p) => p.enabled && p.isBuiltIn), isTrue);
       expect(probes.every((p) => p.carId == carId), isTrue);
       expect(
-        probes.every((p) => p.refreshIntervalSeconds == DiagnosticsRepository.defaultRefreshIntervalSeconds),
+        probes.every(
+          (p) =>
+              p.refreshIntervalSeconds ==
+              DiagnosticsRepository.defaultRefreshIntervalSeconds,
+        ),
         isTrue,
       );
     });
@@ -295,7 +306,7 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 5));
       await repos.catalogRepository.ensureBootstrapData();
       final after = await diagnostics.listProbes(carId);
-      expect(after, hasLength(7), reason: '不重插');
+      expect(after, hasLength(8), reason: '不重插');
       expect(
         after.map((p) => p.sync.updatedAt),
         before.map((p) => p.sync.updatedAt),
@@ -309,7 +320,7 @@ void main() {
       final id = await diagnostics.saveProbe(customProbe(name: '我的项'));
       await repos.catalogRepository.ensureBootstrapData();
       final probes = await diagnostics.listProbes(carId);
-      expect(probes, hasLength(8));
+      expect(probes, hasLength(9));
       final custom = probes.last;
       expect(custom.id, id);
       expect(custom.name, '我的项');
@@ -370,7 +381,9 @@ void main() {
     test('种子集合外的内置 key 行被清理，自定义行不受影响', () async {
       await repos.catalogRepository.ensureBootstrapData();
       // 裸插一行带内置 key 但不在种子集合内（模拟未来版本种子收缩残留）。
-      await database.into(database.diagnosticsProbes).insert(
+      await database
+          .into(database.diagnosticsProbes)
+          .insert(
             diagnosticsProbeCompanion(
               customProbe(catalogKey: 'probe:stale'),
               777001,
@@ -379,14 +392,16 @@ void main() {
       final customId = await diagnostics.saveProbe(customProbe(name: '保留我'));
       await repos.catalogRepository.ensureBootstrapData();
       final probes = await diagnostics.listProbes(carId);
-      expect(probes, hasLength(8), reason: 'stale 清掉，7 内置 + 1 自定义');
+      expect(probes, hasLength(9), reason: 'stale 清掉，8 内置 + 1 自定义');
       expect(probes.where((p) => p.catalogKey == 'probe:stale'), isEmpty);
       expect(probes.where((p) => p.id == customId), hasLength(1));
     });
     test('存量自定义同指令收编：自定义 01A6 被删、内置里程表接管（深审问题 7）', () async {
       // 模拟旧安装：推荐模板批 2 曾含 01A6，存量车可能已有自定义 01A6。
       // 裸插自定义行（catalogKey null）再跑对账，断言收编。
-      await database.into(database.diagnosticsProbes).insert(
+      await database
+          .into(database.diagnosticsProbes)
+          .insert(
             diagnosticsProbeCompanion(
               customProbe(
                 name: '里程表（模板）',
@@ -398,13 +413,10 @@ void main() {
           );
       await repos.catalogRepository.ensureBootstrapData();
       final probes = await diagnostics.listProbes(carId);
-      // 自定义 01A6 被收编删除，内置七条接管（无双倍轮询、无双卡）。
-      expect(probes, hasLength(7));
+      // 自定义 01A6 被收编删除，内置八条接管（无双倍轮询、无双卡）。
+      expect(probes, hasLength(8));
       expect(probes.where((p) => p.command == '01A6'), hasLength(1));
-      expect(
-        probes.where((p) => p.command == '01A6').single.isBuiltIn,
-        isTrue,
-      );
+      expect(probes.where((p) => p.command == '01A6').single.isBuiltIn, isTrue);
     });
   });
 }

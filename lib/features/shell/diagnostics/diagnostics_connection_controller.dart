@@ -44,11 +44,15 @@ import 'obd_runtime.dart';
 import 'obd_scanner.dart';
 
 /// 页面级连接相位（状态条渲染依据）。idle = 进页面首帧的「未连接」或
-/// 扫描 sheet 取消后的「未连接」；scanning = 扫描 sheet 打开中。
+/// 扫描 sheet 取消后的「未连接」；scanning = 扫描 sheet 打开中；
+/// halfConnected = 适配器在线但 ECU 未应答（半连接，2026-12-20 拍板）：
+/// 底部诊断 tab 与快速连接黄色态都算作已连接，诊断页只轮询适配器级
+/// 检测点并标「需 ECU」。
 enum DiagnosticsConnectionPhase {
   idle,
   scanning,
   connecting,
+  halfConnected,
   connected,
   disconnected,
 }
@@ -155,7 +159,8 @@ class DiagnosticsConnectionController extends ChangeNotifier {
     required String value,
     double? percent,
     required DateTime at,
-  }) saveReading;
+  })
+  saveReading;
 
   /// mock 回退链路（`--dart-define=LUNIO_OBD_MOCK=true` 或测试显式传
   /// false/true）：跳过设备记忆与扫描，直连演示设备。
@@ -223,15 +228,15 @@ class DiagnosticsConnectionController extends ChangeNotifier {
 
   /// 渲染面快照（每次通知重建；readings 复制为不可修改视图）。
   DiagnosticsConnectionState get state => DiagnosticsConnectionState(
-        phase: _phase,
-        statusError: _statusError,
-        scan: DiagnosticsScanState(
-          entries: _scanEntries,
-          connectingId: _connectingId,
-          hint: _scanHint,
-        ),
-        readings: Map.unmodifiable(_readings),
-      );
+    phase: _phase,
+    statusError: _statusError,
+    scan: DiagnosticsScanState(
+      entries: _scanEntries,
+      connectingId: _connectingId,
+      hint: _scanHint,
+    ),
+    readings: Map.unmodifiable(_readings),
+  );
 
   /// 当前会话（调试终端用；null = 未建链/已释放）。
   Elm327Session? get session => _session;
@@ -375,7 +380,8 @@ class DiagnosticsConnectionController extends ChangeNotifier {
     if (_disposed ||
         _phase == DiagnosticsConnectionPhase.connecting ||
         _phase == DiagnosticsConnectionPhase.scanning ||
-        _phase == DiagnosticsConnectionPhase.connected) {
+        _phase == DiagnosticsConnectionPhase.connected ||
+        _phase == DiagnosticsConnectionPhase.halfConnected) {
       return;
     }
     if (mockLink) {
@@ -405,7 +411,8 @@ class DiagnosticsConnectionController extends ChangeNotifier {
         _phase == DiagnosticsConnectionPhase.scanning) {
       return false;
     }
-    if (_phase == DiagnosticsConnectionPhase.connected) {
+    if (_phase == DiagnosticsConnectionPhase.connected ||
+        _phase == DiagnosticsConnectionPhase.halfConnected) {
       return true;
     }
     if (mockLink) {
@@ -460,7 +467,8 @@ class DiagnosticsConnectionController extends ChangeNotifier {
     if (_disposed ||
         _scanSheetOpen ||
         _phase == DiagnosticsConnectionPhase.connecting ||
-        _phase == DiagnosticsConnectionPhase.connected) {
+        _phase == DiagnosticsConnectionPhase.connected ||
+        _phase == DiagnosticsConnectionPhase.halfConnected) {
       return;
     }
     _openScanSheetNow();
@@ -488,7 +496,8 @@ class DiagnosticsConnectionController extends ChangeNotifier {
     if (_phase == DiagnosticsConnectionPhase.connecting) {
       // 建链成功但 Connected 事件尚未递送（点选成功路径会在这里关
       // sheet）：不取消已成功的连接，相位交给事件渲染。
-      if (_session?.state == Elm327SessionState.connected) {
+      if (_session?.state == Elm327SessionState.connected ||
+          _session?.state == Elm327SessionState.halfConnected) {
         return;
       }
       // 连接中关闭 sheet = 取消本次连接（在途建链可能还要等 15 秒，
@@ -668,9 +677,7 @@ class DiagnosticsConnectionController extends ChangeNotifier {
   }
 
   String _scanHintCopy(Object error) {
-    return error is BleObdTransportException
-        ? error.statusCopy
-        : '扫描失败，请重试';
+    return error is BleObdTransportException ? error.statusCopy : '扫描失败，请重试';
   }
 
   /// 直连指定设备（记忆直连/扫描点选共用）：置连接中 → 释放旧会话 →
@@ -722,8 +729,7 @@ class DiagnosticsConnectionController extends ChangeNotifier {
       if (picked != null) {
         // 扫描点选流：门禁类关 sheet 露出错误状态条；设备/链路类回填
         // 行态 + 恢复扫描（sheet 不关，状态反馈在列表里）。
-        if (ble.kind.isGateError ||
-            ble.kind == BleObdLinkErrorKind.linkLost) {
+        if (ble.kind.isGateError || ble.kind == BleObdLinkErrorKind.linkLost) {
           _closeScanSheet();
         } else {
           _resumeScanAfterPickFailed(picked, ble.statusCopy);
@@ -756,9 +762,7 @@ class DiagnosticsConnectionController extends ChangeNotifier {
       if (!_disposed) {
         _resumeScanAfterPickFailed(
           entry,
-          error is BleObdTransportException
-              ? error.statusCopy
-              : '连接失败，请重试',
+          error is BleObdTransportException ? error.statusCopy : '连接失败，请重试',
         );
       }
       return;
@@ -766,7 +770,8 @@ class DiagnosticsConnectionController extends ChangeNotifier {
     if (_disposed ||
         session == null ||
         _session != session ||
-        session.state != Elm327SessionState.connected) {
+        (session.state != Elm327SessionState.connected &&
+            session.state != Elm327SessionState.halfConnected)) {
       return;
     }
     try {
@@ -823,28 +828,42 @@ class DiagnosticsConnectionController extends ChangeNotifier {
       return;
     }
     switch (event) {
+      case Elm327HalfConnected():
       case Elm327Connected():
-        _phase = DiagnosticsConnectionPhase.connected;
+        final full = event is Elm327Connected;
+        _phase = full
+            ? DiagnosticsConnectionPhase.connected
+            : DiagnosticsConnectionPhase.halfConnected;
+        if (!full) {
+          _manualPollBypass = false;
+        }
         _statusError = null;
         _notify();
-        sessionLogSink?.onSessionStart(
-          DateTime.now(),
-          deviceId: _currentDeviceId,
-          mock: mockLink,
-        );
-        session.startPolling(enabledProbes: _enabledProbesSnapshot);
+        // 首次进入半/全连接才开会话日志与启动轮询；半→全升级事件只切
+        // 相位（轮询循环已由会话自己续跑并补发车辆检测点）。
+        if (!session.isPolling) {
+          sessionLogSink?.onSessionStart(
+            DateTime.now(),
+            deviceId: _currentDeviceId,
+            mock: mockLink,
+          );
+          session.startPolling(enabledProbes: _enabledProbesSnapshot);
+        }
       case Elm327Disconnected(:final cause):
         _phase = DiagnosticsConnectionPhase.disconnected;
+        _manualPollBypass = false;
         _statusError = _disconnectCopy(cause);
         sessionLogSink?.onSessionEnd(DateTime.now(), reason: '$cause');
         _notify();
+      case Elm327EcuRetryFailed():
+        _manualPollBypass = false;
       case Elm327RawExchange(
-          :final command,
-          :final header,
-          :final at,
-          :final frameText,
-          :final error
-        ):
+        :final command,
+        :final header,
+        :final at,
+        :final frameText,
+        :final error,
+      ):
         // 调试终端往返（2026-11-21）：原样转交 sink，不做任何裁剪——
         // 失败的往返同样留档（`err` 字段），「没回来」本身就是要查的现象。
         sessionLogSink?.onRawExchange(
@@ -855,12 +874,12 @@ class DiagnosticsConnectionController extends ChangeNotifier {
           errorText: error == null ? null : '$error',
         );
       case Elm327ProbeReading(
-          :final probeId,
-          :final reading,
-          :final at,
-          :final frameText,
-          :final header
-        ):
+        :final probeId,
+        :final reading,
+        :final at,
+        :final frameText,
+        :final header,
+      ):
         final probe = _probeById(probeId);
         // 原始读数先入会话日志（2026-11-20）：日志记「看到的全部」，门限
         // 只管「采用哪一个」——被丢掉的晃动值必须留档，否则事后无法判断

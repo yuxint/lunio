@@ -68,17 +68,18 @@ class _HangingConnectTransport implements OBDTransport {
 /// 会话日志假件：记账会话收尾、生命周期、油量门限拒绝、读数展示文本
 /// 与原始帧/头（2026-11-21 起日志以原始字节为准）。
 class _RecordingSink implements ObdSessionLogSink {
-  _RecordingSink(this.ends,
-      {List<(DateTime, String)>? lifecycles,
-      List<String>? readings,
-      List<(double, double?, int, double?)>? fuelGateRejects,
-      List<(String, String?, String?)>? rawReadings,
-      List<(String, String, String?, String?)>? rawExchanges})
-      : lifecycles = lifecycles ?? [],
-        readings = readings ?? [],
-        fuelGateRejects = fuelGateRejects ?? [],
-        rawReadings = rawReadings ?? [],
-        rawExchanges = rawExchanges ?? [];
+  _RecordingSink(
+    this.ends, {
+    List<(DateTime, String)>? lifecycles,
+    List<String>? readings,
+    List<(double, double?, int, double?)>? fuelGateRejects,
+    List<(String, String?, String?)>? rawReadings,
+    List<(String, String, String?, String?)>? rawExchanges,
+  }) : lifecycles = lifecycles ?? [],
+       readings = readings ?? [],
+       fuelGateRejects = fuelGateRejects ?? [],
+       rawReadings = rawReadings ?? [],
+       rawExchanges = rawExchanges ?? [];
 
   final List<(DateTime, String?)> ends;
   final List<(DateTime, String)> lifecycles;
@@ -190,7 +191,8 @@ class _Harness {
       sessionFactory: (deviceId) {
         deviceIds.add(deviceId);
         return lastSession = Elm327Session(
-          transport: transportFactory?.call(deviceIds.length) ??
+          transport:
+              transportFactory?.call(deviceIds.length) ??
               transportOverride ??
               (connectError == null ? mock : _ThrowingTransport(connectError)),
           now: () => fixedNow,
@@ -333,10 +335,7 @@ void main() {
 
       expect(h.openCalls, 0);
       expect(h.scanner.startCalls, 0);
-      expect(
-        h.controller.state.phase,
-        DiagnosticsConnectionPhase.disconnected,
-      );
+      expect(h.controller.state.phase, DiagnosticsConnectionPhase.disconnected);
       expect(
         h.controller.state.statusError,
         const BleObdTransportException(
@@ -403,10 +402,7 @@ void main() {
 
       expect(h.openCalls, 1, reason: '尝试过开，被页面拒绝');
       // 不叠加：相位回到可恢复的已断开 + 保留失败原因，扫描不启动。
-      expect(
-        h.controller.state.phase,
-        DiagnosticsConnectionPhase.disconnected,
-      );
+      expect(h.controller.state.phase, DiagnosticsConnectionPhase.disconnected);
       expect(h.controller.state.statusError, isNotNull);
       expect(h.scanner.startCalls, 0, reason: '没开 sheet 就不该起扫描');
       expect(h.closeCalls, 0, reason: '没有 sheet 可关');
@@ -424,10 +420,7 @@ void main() {
       await h.pump();
 
       expect(h.openCalls, 0);
-      expect(
-        h.controller.state.phase,
-        DiagnosticsConnectionPhase.disconnected,
-      );
+      expect(h.controller.state.phase, DiagnosticsConnectionPhase.disconnected);
       expect(h.controller.state.statusError, contains('蓝牙权限未授权'));
     });
   });
@@ -634,10 +627,7 @@ void main() {
 
       expect(h.fuelLevelReadings, hasLength(1));
       expect(h.fuelLevelReadings.single.$1.id, 1);
-      expect(
-        h.fuelLevelReadings.single.$2.percent,
-        closeTo(38.7244, 0.0001),
-      );
+      expect(h.fuelLevelReadings.single.$2.percent, closeTo(38.7244, 0.0001));
       // 门限放行值与落库值同源：接缝拿到的是卡片显示的那一条。
       expect(h.fuelLevelReadings.single.$2.display, '39%');
     });
@@ -645,10 +635,7 @@ void main() {
     test('无数据读数不写库、不覆盖旧值（内存照显无数据）', () async {
       final h = _Harness(
         rememberedId: 'dev-1',
-        responses: {
-          ...rigStandardResponses(),
-          '012F': rigResp('NO DATA\r\r>'),
-        },
+        responses: {...rigStandardResponses(), '012F': rigResp('NO DATA\r\r>')},
       );
       h.controller.setProbes([
         _probe(1, '012F', DiagnosticsParseType.fuelLevel),
@@ -707,10 +694,7 @@ void main() {
       await h.pump();
 
       expect(ok, isFalse);
-      expect(
-        h.controller.state.phase,
-        DiagnosticsConnectionPhase.idle,
-      );
+      expect(h.controller.state.phase, DiagnosticsConnectionPhase.idle);
     });
 
     test('start 的 connected 守卫：已连接再调不重连（诊断页复用连接）', () async {
@@ -733,10 +717,7 @@ void main() {
       await h.connectDirect();
       await h.driveChunks(3);
 
-      expect(
-        h.mock.sentCommands,
-        containsAll(['012F', '0167', 'ATRV']),
-      );
+      expect(h.mock.sentCommands, containsAll(['012F', '0167', 'ATRV']));
 
       final consumed = h.mock.sentCommands.length;
       h.controller.setDiagnosticsScope(false);
@@ -745,15 +726,20 @@ void main() {
       // 间隔常量走（2026-11-21 起 60 秒），改默认值时不用改这里。
       for (
         var i = 0;
-        i < DiagnosticsRepository.defaultRefreshIntervalSeconds + 5;
+        i < DiagnosticsRepository.defaultRefreshIntervalSeconds;
         i++
       ) {
         h.timeGate.completeAll();
         await h.pump();
       }
-      await h.driveChunks(2);
+      // 下一拍进入自然到期轮次：开头多一次 0100 复检（2026-12-20），再
+      // 轮询到期的核心两条；逐块放行 0100 / 012F / 0167 三个应答。
+      h.timeGate.completeAll();
+      await h.pump();
+      await h.driveChunks(3);
 
       final tail = h.mock.sentCommands.skip(consumed).toList();
+      expect(tail, contains('0100'));
       expect(tail, containsAll(['012F', '0167']));
       expect(tail, isNot(contains('ATRV')));
     });

@@ -3,10 +3,11 @@
 // （obdConnectionControllerProvider，obd_runtime.dart），连接/断开/进诊
 // 断页的决策在页面接线与控制器，不在本文件。
 //
-// 按钮四态（ADR 0027 拍板）：白=未连接（idle，与「更新里程」同款白胶
-// 囊）；黄=连接中（connecting/scanning）；绿=已连接（connected）；红=
-// 连接失败（disconnected）。黄/绿/红用语义 Soft 底 + 语义色字（与状态
-// 徽章同一把色板），白态沿用英雄卡白 16% 底，视觉同源、色板单一来源。
+// 按钮颜色（ADR 0027 + 2026-12-20 半连接拍板）：白=未连接（idle，与
+// 「更新里程」同款白胶囊）；黄=连接中/扫描中/半连接（connecting/
+// scanning/halfConnected）；绿=全连接（connected）；红=连接失败
+// （disconnected）。黄/绿/红用语义 Soft 底 + 语义色字（与状态徽章同一
+// 把色板），白态沿用英雄卡白 16% 底，视觉同源、色板单一来源。
 //
 // ≈ Java 的纯 View 组件：无状态、无副作用，事件经回调上抛。
 import 'package:flutter/material.dart';
@@ -42,7 +43,8 @@ class ObdQuickConnectButton extends StatelessWidget {
         Colors.white,
       ),
       DiagnosticsConnectionPhase.connecting ||
-      DiagnosticsConnectionPhase.scanning => (
+      DiagnosticsConnectionPhase.scanning ||
+      DiagnosticsConnectionPhase.halfConnected => (
         tokens.warningSoft,
         tokens.warning,
       ),
@@ -62,9 +64,7 @@ class ObdQuickConnectButton extends StatelessWidget {
         backgroundColor: background,
         minimumSize: const Size(0, 32),
         padding: const EdgeInsets.symmetric(horizontal: 12),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(999),
-        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
       ),
       child: const Text('连接OBD'),
     );
@@ -138,11 +138,7 @@ class ObdReadingsCard extends StatelessWidget {
 /// 单条读数块：标签 + 值（大字与诊断页信息卡同档 headlineMedium w800；
 /// 无值灰「—」；[tone] 非空时按色档染值色）。
 class _ReadingBlock extends StatelessWidget {
-  const _ReadingBlock({
-    required this.label,
-    required this.value,
-    this.tone,
-  });
+  const _ReadingBlock({required this.label, required this.value, this.tone});
 
   final String label;
   final String? value;
@@ -160,16 +156,16 @@ class _ReadingBlock extends StatelessWidget {
         Text(
           value ?? '—',
           style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                fontWeight: FontWeight.w800,
-                color: value == null
-                    ? tokens.subtle
-                    : switch (tone) {
-                        DiagnosticsReadingTone.normal => tokens.success,
-                        DiagnosticsReadingTone.warning => tokens.warning,
-                        DiagnosticsReadingTone.danger => tokens.danger,
-                        _ => tokens.ink,
-                      },
-              ),
+            fontWeight: FontWeight.w800,
+            color: value == null
+                ? tokens.subtle
+                : switch (tone) {
+                    DiagnosticsReadingTone.normal => tokens.success,
+                    DiagnosticsReadingTone.warning => tokens.warning,
+                    DiagnosticsReadingTone.danger => tokens.danger,
+                    _ => tokens.ink,
+                  },
+          ),
         ),
       ],
     );

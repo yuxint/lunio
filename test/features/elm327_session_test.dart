@@ -33,6 +33,16 @@ class _DelayGate {
 
   void completeAt(int index) => _completers[index].complete();
 
+  /// 只放行当前挂起的轮询拍（1 秒），不误触响应超时（5 秒）竞速。
+  void completePollTicks() {
+    for (var i = 0; i < _completers.length && i < requests.length; i++) {
+      if (requests[i] == Elm327Session.pollTick &&
+          !_completers[i].isCompleted) {
+        _completers[i].complete();
+      }
+    }
+  }
+
   void completeAll() {
     for (final completer in _completers) {
       if (!completer.isCompleted) {
@@ -81,10 +91,10 @@ class _EventQueue {
 
 /// 即时应答脚本（零延时单块）。
 MockObdScript resp(String text) => MockObdScript(
-      chunks: [latin1.encode(text)],
-      firstChunkDelay: Duration.zero,
-      chunkGap: Duration.zero,
-    );
+  chunks: [latin1.encode(text)],
+  firstChunkDelay: Duration.zero,
+  chunkGap: Duration.zero,
+);
 
 /// 建链挂起的传输层桩：connect 停到用例放行，期间可被 dispose 打断。
 class _HangingConnectTransport implements OBDTransport {
@@ -221,7 +231,7 @@ void main() {
       await session.dispose();
     });
 
-    test('ECU 握手失败：AT 序列成功但 0100 全 NO DATA → 可辨识错误 + 断开', () async {
+    test('ECU 握手无应答：AT 序列成功后降级半连接，不抛异常也不断开', () async {
       final gate = _DelayGate();
       // AT 序列应答正常，0100 回 NO DATA（点火 OFF 总线休眠形态）。
       final mock = MockObdTransport(
@@ -236,27 +246,15 @@ void main() {
       );
       final session = Elm327Session(transport: mock, delay: gate.gate);
       final queue = _EventQueue(session);
-      final connectFuture = session.connect();
-      connectFuture.ignore();
+      await session.connect();
       final event = await queue.next();
-      expect(event, isA<Elm327Disconnected>());
-      expect(session.state, Elm327SessionState.disconnected);
-      Object? caught;
-      try {
-        await connectFuture;
-      } catch (e) {
-        caught = e;
-      }
-      expect(caught, isA<Elm327EcuUnreachableException>());
-      expect(
-        (caught as Elm327SessionException).message,
-        '适配器已连上，但 ECU 无响应（检查点火开关）',
-      );
+      expect(event, isA<Elm327HalfConnected>());
+      expect(session.state, Elm327SessionState.halfConnected);
       expect(mock.sentCommands, ['ATZ', 'ATE0', 'ATL0', 'ATSP7', '0100']);
       await session.dispose();
     });
 
-    test('ECU 握手过程行击穿守卫：SEARCHING... + UNABLE TO CONNECT 也判无响应', () async {
+    test('ECU 握手过程行击穿守卫：SEARCHING... + UNABLE TO CONNECT 也判无响应（半连接）', () async {
       final gate = _DelayGate();
       // 过程行 + 错误行混合：负向 lines.every(isObdErrorLine) 会被非错
       // 误的过程行击穿（误判 connected），正向判定（有非错误行才算）
@@ -273,18 +271,10 @@ void main() {
       );
       final session = Elm327Session(transport: mock, delay: gate.gate);
       final queue = _EventQueue(session);
-      final connectFuture = session.connect();
-      connectFuture.ignore();
+      await session.connect();
       final event = await queue.next();
-      expect(event, isA<Elm327Disconnected>());
-      expect(session.state, Elm327SessionState.disconnected);
-      Object? caught;
-      try {
-        await connectFuture;
-      } catch (e) {
-        caught = e;
-      }
-      expect(caught, isA<Elm327EcuUnreachableException>());
+      expect(event, isA<Elm327HalfConnected>());
+      expect(session.state, Elm327SessionState.halfConnected);
       await session.dispose();
     });
   });
@@ -300,11 +290,13 @@ void main() {
       final queue = _EventQueue(session);
       await session.connect();
       expect(await queue.next(), isA<Elm327Connected>());
-      session.startPolling(enabledProbes: () => [
-        makeProbe(1, '012F', DiagnosticsParseType.fuelLevel),
-        makeProbe(2, '0167', DiagnosticsParseType.coolantTempAux),
-        makeProbe(3, 'ATRV', DiagnosticsParseType.voltageText),
-      ]);
+      session.startPolling(
+        enabledProbes: () => [
+          makeProbe(1, '012F', DiagnosticsParseType.fuelLevel),
+          makeProbe(2, '0167', DiagnosticsParseType.coolantTempAux),
+          makeProbe(3, 'ATRV', DiagnosticsParseType.voltageText),
+        ],
+      );
       final first = await queue.next() as Elm327ProbeReading;
       final second = await queue.next() as Elm327ProbeReading;
       final third = await queue.next() as Elm327ProbeReading;
@@ -316,10 +308,16 @@ void main() {
       expect(third.probeId, 3);
       expect((third.reading as ObdValue).display, '11.2V');
       // 串行发送次序 = AT 序列 + 一轮启用项。
-      expect(
-        mock.sentCommands,
-        ['ATZ', 'ATE0', 'ATL0', 'ATSP7', '0100', '012F', '0167', 'ATRV'],
-      );
+      expect(mock.sentCommands, [
+        'ATZ',
+        'ATE0',
+        'ATL0',
+        'ATSP7',
+        '0100',
+        '012F',
+        '0167',
+        'ATRV',
+      ]);
       // 轮间停 1 秒调度拍（ADR 0023）：第 9 个延时请求 = 轮末一拍
       // （前 8 个是各指令的响应超时竞速，时长 5s；间隔取实体默认 60s，
       // 倒计时按拍递减）。
@@ -336,7 +334,9 @@ void main() {
           'ATE0': resp('OK\r\r>'),
           'ATL0': resp('OK\r\r>'),
           'ATSP7': resp('OK\r\r>'),
-          '0100': resp('41 00 90 18 80 11 \r41 00 B6 3C A8 13 \r41 00 90 18 80 03\r\r>'),
+          '0100': resp(
+            '41 00 90 18 80 11 \r41 00 B6 3C A8 13 \r41 00 90 18 80 03\r\r>',
+          ),
           '019D': const MockObdScript.silent(),
           '0105': resp('41 05 82 \r\r>'),
         },
@@ -346,10 +346,12 @@ void main() {
       final queue = _EventQueue(session);
       await session.connect();
       expect(await queue.next(), isA<Elm327Connected>());
-      session.startPolling(enabledProbes: () => [
-        makeProbe(7, '019D', DiagnosticsParseType.rawHex),
-        makeProbe(8, '0105', DiagnosticsParseType.coolantTemp),
-      ]);
+      session.startPolling(
+        enabledProbes: () => [
+          makeProbe(7, '019D', DiagnosticsParseType.rawHex),
+          makeProbe(8, '0105', DiagnosticsParseType.coolantTemp),
+        ],
+      );
       // 放行 019D 的响应超时（第 6 个延时请求；第 5 个 = ECU 握手）。
       while (gate.requests.length < 6) {
         await pumpEventQueue();
@@ -381,9 +383,11 @@ void main() {
       final queue = _EventQueue(session);
       await session.connect();
       expect(await queue.next(), isA<Elm327Connected>());
-      session.startPolling(enabledProbes: () => [
-        makeProbe(1, '012F', DiagnosticsParseType.fuelLevel),
-      ]);
+      session.startPolling(
+        enabledProbes: () => [
+          makeProbe(1, '012F', DiagnosticsParseType.fuelLevel),
+        ],
+      );
       // 012F 的 send 永不返回：第 6 个门 = 它的响应超时竞速（第 5 个 = ECU 握手）。
       while (gate.requests.length < 6) {
         await pumpEventQueue();
@@ -418,9 +422,11 @@ void main() {
       final queue = _EventQueue(session);
       await session.connect();
       expect(await queue.next(), isA<Elm327Connected>());
-      session.startPolling(enabledProbes: () => [
-        makeProbe(1, '012F', DiagnosticsParseType.fuelLevel),
-      ]);
+      session.startPolling(
+        enabledProbes: () => [
+          makeProbe(1, '012F', DiagnosticsParseType.fuelLevel),
+        ],
+      );
       // 帧先到即证明写入已送达：不等到挂死的 send，本条请求直接完成
       //（旧实现 sendPhase 只在 completer 报错时才收尾，此处会死锁）。
       final reading =
@@ -491,6 +497,46 @@ void main() {
         mock.sentCommands.where((command) => command == '012F'),
         hasLength(2),
       );
+      await session.dispose();
+    });
+
+    test('轮询应答在途时立即刷新：作用域新增检测点不白等一整秒', () async {
+      final gate = _DelayGate();
+      Completer<void>? held;
+      var holdNextChunk = false;
+      final mock = MockObdTransport(
+        responses: mockObdCorpusDemoResponses(),
+        delay: (d) async {
+          if (holdNextChunk) {
+            holdNextChunk = false;
+            final release = Completer<void>();
+            held = release;
+            await release.future;
+          }
+        },
+      );
+      final session = Elm327Session(transport: mock, delay: gate.gate);
+      final queue = _EventQueue(session);
+      await session.connect();
+      expect(await queue.next(), isA<Elm327Connected>());
+      var probes = [makeProbe(1, '012F', DiagnosticsParseType.fuelLevel)];
+      holdNextChunk = true;
+      session.startPolling(enabledProbes: () => probes);
+      while (held == null) {
+        await pumpEventQueue();
+      }
+      // 诊断页进入：作用域换成含水温的全量清单且立即刷新，此时油量
+      // 旧请求仍压着应答口。
+      probes = [
+        ...probes,
+        makeProbe(2, '0167', DiagnosticsParseType.coolantTempAux),
+      ];
+      session.requestImmediatePoll();
+      held!.complete();
+      await pumpEventQueue();
+      // 旧油量请求收尾后，新入列的水温应立刻开跑；若唤醒旗丢失会在
+      // 轮间 sleepPoll 挂住，直到用例放行 1 秒拍才继续。
+      expect(mock.sentCommands, contains('0167'), reason: '睡眠尚未挂起时的立即刷新请求不能丢');
       await session.dispose();
     });
 
@@ -596,7 +642,9 @@ void main() {
           'ATE0': resp('OK\r\r>'),
           'ATL0': resp('OK\r\r>'),
           'ATSP7': resp('OK\r\r>'),
-          '0100': resp('41 00 90 18 80 11 \r41 00 B6 3C A8 13 \r41 00 90 18 80 03\r\r>'),
+          '0100': resp(
+            '41 00 90 18 80 11 \r41 00 B6 3C A8 13 \r41 00 90 18 80 03\r\r>',
+          ),
           '012F': MockObdScript(
             chunks: [latin1.encode('41 2F 60 \r'), latin1.encode('\r>')],
             firstChunkDelay: const Duration(milliseconds: 209),
@@ -625,7 +673,14 @@ void main() {
       expect(session.state, Elm327SessionState.disconnected);
       // 轮询已退出：之后泵事件队列不再产生新发送。
       await pumpEventQueue();
-      expect(mock.sentCommands, ['ATZ', 'ATE0', 'ATL0', 'ATSP7', '0100', '012F']);
+      expect(mock.sentCommands, [
+        'ATZ',
+        'ATE0',
+        'ATL0',
+        'ATSP7',
+        '0100',
+        '012F',
+      ]);
       await session.dispose();
     });
 
@@ -693,7 +748,9 @@ void main() {
           'ATE0': resp('OK\r\r>'),
           'ATL0': resp('OK\r\r>'),
           'ATSP7': resp('OK\r\r>'),
-          '0100': resp('41 00 90 18 80 11 \r41 00 B6 3C A8 13 \r41 00 90 18 80 03\r\r>'),
+          '0100': resp(
+            '41 00 90 18 80 11 \r41 00 B6 3C A8 13 \r41 00 90 18 80 03\r\r>',
+          ),
           '012F': const MockObdScript.silent(),
         },
         delay: (_) async {},
@@ -737,9 +794,11 @@ void main() {
       final queue = _EventQueue(session);
       await session.connect();
       expect(await queue.next(), isA<Elm327Connected>());
-      session.startPolling(enabledProbes: () => [
-        makeProbe(1, '012F', DiagnosticsParseType.fuelLevel),
-      ]);
+      session.startPolling(
+        enabledProbes: () => [
+          makeProbe(1, '012F', DiagnosticsParseType.fuelLevel),
+        ],
+      );
       final reading = await queue.next() as Elm327ProbeReading;
       // 原始帧原样带出（含分片残留的换行与空白），解析值只是它的一种解读。
       expect(reading.frameText, contains('41 2F 60'));
@@ -795,14 +854,102 @@ void main() {
         await pumpEventQueue();
       }
       gate.completeAt(before);
-      await expectLater(
-        future,
-        throwsA(isA<Elm327TimeoutException>()),
-      );
+      await expectLater(future, throwsA(isA<Elm327TimeoutException>()));
       final exchange = await queue.next() as Elm327RawExchange;
       expect(exchange.command, '222666');
       expect(exchange.frameText, isNull);
       expect(exchange.error, isA<Elm327TimeoutException>());
+      await session.dispose();
+    });
+  });
+
+  group('半连接与全连接自动升降级（2026-12-20）', () {
+    test('半连接只轮询适配器级检测点；重试握手成功后恢复全量轮询', () async {
+      final gate = _DelayGate();
+      final responses = mockObdCorpusDemoResponses();
+      responses['0100'] = resp('NO DATA\r\r>');
+      final mock = MockObdTransport(responses: responses, delay: (_) async {});
+      final session = Elm327Session(transport: mock, delay: gate.gate);
+      final queue = _EventQueue(session);
+      await session.connect();
+      expect(session.state, Elm327SessionState.halfConnected);
+      expect(await queue.next(), isA<Elm327HalfConnected>());
+
+      session.startPolling(
+        enabledProbes: () => [
+          makeProbe(1, '012F', DiagnosticsParseType.fuelLevel),
+          makeProbe(2, 'ATRV', DiagnosticsParseType.voltageText),
+        ],
+      );
+      final halfReading = await queue.next() as Elm327ProbeReading;
+      expect(halfReading.probeId, 2);
+      expect((halfReading.reading as ObdValue).display, '11.2V');
+      await pumpEventQueue();
+      expect(mock.sentCommands, [
+        'ATZ',
+        'ATE0',
+        'ATL0',
+        'ATSP7',
+        '0100',
+        'ATRV',
+      ]);
+
+      // ECU 上线：进页立即刷新（manual）触发一次重试 0100，成功升级并
+      // 立即补跑此前被跳过的车辆检测点。
+      responses['0100'] = resp(
+        '41 00 90 18 80 11 \r41 00 B6 3C A8 13 \r41 00 90 18 80 03\r\r>',
+      );
+      session.requestImmediatePoll();
+      expect(await queue.next(), isA<Elm327Connected>());
+      expect(session.state, Elm327SessionState.connected);
+      final afterUpgrade = <int>[];
+      for (var i = 0; i < 2; i++) {
+        final reading = await queue.next() as Elm327ProbeReading;
+        afterUpgrade.add(reading.probeId);
+      }
+      expect(afterUpgrade, containsAll([1, 2]));
+      expect(mock.sentCommands, contains('012F'));
+      await session.dispose();
+    });
+
+    test('全连接轮次开头复检 0100 失效：降级半连接、不再轮询车辆检测点', () async {
+      final gate = _DelayGate();
+      final responses = mockObdCorpusDemoResponses();
+      final mock = MockObdTransport(responses: responses, delay: (_) async {});
+      final session = Elm327Session(transport: mock, delay: gate.gate);
+      final queue = _EventQueue(session);
+      await session.connect();
+      expect(session.state, Elm327SessionState.connected);
+      expect(await queue.next(), isA<Elm327Connected>());
+      session.startPolling(
+        enabledProbes: () => [
+          makeProbe(1, '012F', DiagnosticsParseType.fuelLevel),
+          makeProbe(2, 'ATRV', DiagnosticsParseType.voltageText),
+        ],
+      );
+      // 首轮：连接时刚握手完，跳过复检，直接读两条。
+      expect((await queue.next() as Elm327ProbeReading).probeId, 1);
+      expect((await queue.next() as Elm327ProbeReading).probeId, 2);
+      final countBeforeDowngrade = mock.sentCommands.length;
+
+      // ECU 休眠：下一个自然到期轮次起点复检失败 → 降级。
+      responses['0100'] = resp('NO DATA\r\r>');
+      // 默认间隔 60 秒：60 拍把倒计时清零，第 61 拍进入下一轮先复检。
+      for (var i = 0; i < 61; i++) {
+        await pumpEventQueue();
+        gate.completePollTicks();
+      }
+      await pumpEventQueue();
+      expect(session.state, Elm327SessionState.halfConnected);
+      final downgrade = await queue.next();
+      expect(downgrade, isA<Elm327HalfConnected>());
+      final adapterReading = await queue.next() as Elm327ProbeReading;
+      expect(adapterReading.probeId, 2);
+      final sentAfterDowngrade = mock.sentCommands.sublist(
+        countBeforeDowngrade,
+      );
+      expect(sentAfterDowngrade, contains('0100'));
+      expect(sentAfterDowngrade, isNot(contains('012F')));
       await session.dispose();
     });
   });

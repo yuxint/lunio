@@ -100,28 +100,16 @@ void main() {
 
   group('燃油修正色档', () {
     test('±10 内绿（健康）', () {
-      expect(
-        DiagnosticsRules.fuelTrimTone(0),
-        DiagnosticsReadingTone.normal,
-      );
-      expect(
-        DiagnosticsRules.fuelTrimTone(10),
-        DiagnosticsReadingTone.normal,
-      );
-      expect(
-        DiagnosticsRules.fuelTrimTone(-10),
-        DiagnosticsReadingTone.normal,
-      );
+      expect(DiagnosticsRules.fuelTrimTone(0), DiagnosticsReadingTone.normal);
+      expect(DiagnosticsRules.fuelTrimTone(10), DiagnosticsReadingTone.normal);
+      expect(DiagnosticsRules.fuelTrimTone(-10), DiagnosticsReadingTone.normal);
     });
     test('±10~15 黄', () {
       expect(
         DiagnosticsRules.fuelTrimTone(10.1),
         DiagnosticsReadingTone.warning,
       );
-      expect(
-        DiagnosticsRules.fuelTrimTone(15),
-        DiagnosticsReadingTone.warning,
-      );
+      expect(DiagnosticsRules.fuelTrimTone(15), DiagnosticsReadingTone.warning);
       expect(
         DiagnosticsRules.fuelTrimTone(-15),
         DiagnosticsReadingTone.warning,
@@ -132,10 +120,41 @@ void main() {
         DiagnosticsRules.fuelTrimTone(15.1),
         DiagnosticsReadingTone.danger,
       );
+      expect(DiagnosticsRules.fuelTrimTone(-20), DiagnosticsReadingTone.danger);
+    });
+  });
+
+  group('适配器电压色档与适配器级指令识别（2026-12-20）', () {
+    test('ATRV 阈值：<10.7 红、10.7~14.7 绿、>14.7 红', () {
       expect(
-        DiagnosticsRules.fuelTrimTone(-20),
+        DiagnosticsRules.adapterVoltageTone(10.6),
         DiagnosticsReadingTone.danger,
       );
+      expect(
+        DiagnosticsRules.adapterVoltageTone(10.7),
+        DiagnosticsReadingTone.normal,
+      );
+      expect(
+        DiagnosticsRules.adapterVoltageTone(12.4),
+        DiagnosticsReadingTone.normal,
+      );
+      expect(
+        DiagnosticsRules.adapterVoltageTone(14.7),
+        DiagnosticsReadingTone.normal,
+      );
+      expect(
+        DiagnosticsRules.adapterVoltageTone(14.8),
+        DiagnosticsReadingTone.danger,
+      );
+    });
+
+    test('AT 开头指令（忽略空格大小写）判适配器级，ECU PID 与私有 DID 不是', () {
+      expect(DiagnosticsRules.isAdapterLevelCommand('ATRV'), isTrue);
+      expect(DiagnosticsRules.isAdapterLevelCommand(' at rv '), isTrue);
+      expect(DiagnosticsRules.isAdapterLevelCommand('ATDPN'), isTrue);
+      expect(DiagnosticsRules.isAdapterLevelCommand('0142'), isFalse);
+      expect(DiagnosticsRules.isAdapterLevelCommand('222301'), isFalse);
+      expect(DiagnosticsRules.isAdapterLevelCommand(''), isFalse);
     });
   });
 

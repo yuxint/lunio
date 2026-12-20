@@ -24,12 +24,13 @@ void main() {
   });
 
   test('轮询内置指令清单与种子镜像（种子改指令时红灯，0105→0167 先例）', () {
-    // 七条内置全在镜像范围内（2026-11-21：补 probe:voltage，ATRV→0142
-    // 换源时清单漏加 0142 就是被「key 不在集合里」放过的）。
+    // 八条内置全在镜像范围内（2026-12-20 新增 probe:adapterVoltage/ATRV，
+    // 半连接也轮询它）。
     final seedKeys = {
       'probe:fuelLevel',
       'probe:coolantTemp',
       'probe:voltage',
+      'probe:adapterVoltage',
       'probe:stftBank1',
       'probe:ltftBank1',
       'probe:cvtOilTemp',
@@ -37,9 +38,7 @@ void main() {
     };
     final expected = [
       for (final seed in DiagnosticsRepository.builtInProbeSeeds)
-        if (seedKeys.contains(seed.catalogKey) &&
-            RegExp(r'^[0-9A-F]{4,}$').hasMatch(seed.command))
-          seed.command,
+        if (seedKeys.contains(seed.catalogKey)) seed.command,
     ]..sort();
     // 双侧排序后比对（常量是种子声明序，镜像语义不看顺序）。
     expect([...pollingBuiltInCommands]..sort(), expected);

@@ -66,7 +66,6 @@ void main() {
     expect(find.text('0.5 小时'), findsOneWidget);
   });
 
-
   testWidgets('reminders without records show empty due overview', (
     tester,
   ) async {
@@ -82,7 +81,6 @@ void main() {
     expect(find.text('按当前应用车辆计算里程与时间进度'), findsNothing);
   });
 
-
   testWidgets('in-app reminders wait for the first maintenance record', (
     tester,
   ) async {
@@ -94,7 +92,8 @@ void main() {
       status: SyncStatus.pendingCreate,
       updatedAt: DateTime(2026, 5, 19),
     );
-    final carId = await createCarWithDefaultItems(database, 
+    final carId = await createCarWithDefaultItems(
+      database,
       Car(
         brand: '本田',
         model: '思域（燃油版）',
@@ -113,7 +112,6 @@ void main() {
     expect(find.text('暂无保养记录'), findsOneWidget);
     expect(find.text('15 天内不再提醒'), findsNothing);
   });
-
 
   testWidgets('deleting the last car cancels reminder notifications', (
     tester,
@@ -157,16 +155,12 @@ void main() {
     }
   });
 
-
   testWidgets('notification sync queues a pending reschedule instead of '
       'dropping it', (tester) async {
     final notificationCalls = <MethodCall>[];
     final cleanupNotifications = mockAndroidNotifications(notificationCalls);
     try {
-      final database = await pumpApp(
-        tester,
-        systemNotificationsEnabled: true,
-      );
+      final database = await pumpApp(tester, systemNotificationsEnabled: true);
       await createDefaultCar(tester);
 
       // 首轮调度稳定结束后清空调用记录，只看本用例触发的重排。
@@ -222,10 +216,7 @@ void main() {
       for (var i = 0; i < 30 && notificationCalls.isEmpty; i++) {
         await tester.pump(const Duration(milliseconds: 20));
       }
-      expect(
-        notificationCalls.map((call) => call.method),
-        contains('cancel'),
-      );
+      expect(notificationCalls.map((call) => call.method), contains('cancel'));
 
       // 变更 2（第一轮仍未结束）：再保存一条不同日期的记录 → 新签名
       // 只能排队等待，不允许被丢弃（R3）。
@@ -261,7 +252,6 @@ void main() {
     }
   });
 
-
   testWidgets('reminders use current car records and thresholds', (
     tester,
   ) async {
@@ -285,7 +275,6 @@ void main() {
     expect(find.text('0%'), findsWidgets);
     expect(find.text('里程：距离下次约 5,000 公里'), findsOneWidget);
   });
-
 
   testWidgets('reminders use manual date for time progress', (tester) async {
     final database = await pumpApp(
@@ -324,7 +313,6 @@ void main() {
     expect(find.text('0 km'), findsOneWidget);
   });
 
-
   testWidgets(
     'in-app reminder can snooze maintenance item and mileage update',
     (tester) async {
@@ -336,7 +324,8 @@ void main() {
         status: SyncStatus.pendingCreate,
         updatedAt: DateTime(2026, 4, 1),
       );
-      final carId = await createCarWithDefaultItems(database, 
+      final carId = await createCarWithDefaultItems(
+        database,
         Car(
           brand: '本田',
           model: '思域（燃油版）',
@@ -402,7 +391,6 @@ void main() {
     },
   );
 
-
   testWidgets('mileage update reminder waits for car updated_at cadence', (
     tester,
   ) async {
@@ -414,7 +402,8 @@ void main() {
       status: SyncStatus.pendingCreate,
       updatedAt: DateTime(2026, 5),
     );
-    final carId = await createCarWithDefaultItems(database, 
+    final carId = await createCarWithDefaultItems(
+      database,
       Car(
         brand: '本田',
         model: '思域（燃油版）',
@@ -449,7 +438,6 @@ void main() {
 
     expect(find.text('更新当前里程'), findsNothing);
   });
-
 
   testWidgets(
     'in-app reminder acknowledgement suppresses reminders for the day',
@@ -490,7 +478,10 @@ void main() {
             sync: sync,
           ),
         );
-        await repository.setPreferenceValue('inAppNotificationsEnabled', 'true');
+        await repository.setPreferenceValue(
+          'inAppNotificationsEnabled',
+          'true',
+        );
 
         await pumpApp(
           tester,
@@ -529,7 +520,9 @@ void main() {
 
         tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
         await tester.pump();
-        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
         await tester.pumpAndSettle();
 
         expect(find.widgetWithText(FilledButton, '知道了'), findsNothing);
@@ -616,54 +609,55 @@ void main() {
     expect(find.text('上次保养日期'), findsOneWidget);
   });
 
-  testWidgets('reminder list lays all items flat when nothing needs attention', (
-    tester,
-  ) async {
-    final database = AppDatabase.inMemory();
-    addTearDown(database.close);
-    final repos = testRepository(database);
-    await repos.ensureBootstrapData();
-    final carId = await repos.insertCarForTest(
-      Car(
-        brand: '本田',
-        model: '思域（燃油版）',
-        currentMileageKm: 6000,
-        roadDate: const LocalDate(2020, 1, 1),
-        sync: SyncMetadata(
-          status: SyncStatus.pendingCreate,
-          updatedAt: DateTime(2026, 4, 1),
+  testWidgets(
+    'reminder list lays all items flat when nothing needs attention',
+    (tester) async {
+      final database = AppDatabase.inMemory();
+      addTearDown(database.close);
+      final repos = testRepository(database);
+      await repos.ensureBootstrapData();
+      final carId = await repos.insertCarForTest(
+        Car(
+          brand: '本田',
+          model: '思域（燃油版）',
+          currentMileageKm: 6000,
+          roadDate: const LocalDate(2020, 1, 1),
+          sync: SyncMetadata(
+            status: SyncStatus.pendingCreate,
+            updatedAt: DateTime(2026, 4, 1),
+          ),
         ),
-      ),
-    );
-    final oilId = await repos.saveItem(carId, '机油', 1);
-    await repos.repository.saveMaintenanceRecord(
-      defaultRecord(
-        carId: carId,
-        date: const LocalDate(2026, 9, 1),
-        itemIds: [oilId],
-        costCents: 10000,
-        mileageKm: 6000,
-      ),
-    );
-    await repos.setAppliedCarId(carId);
+      );
+      final oilId = await repos.saveItem(carId, '机油', 1);
+      await repos.repository.saveMaintenanceRecord(
+        defaultRecord(
+          carId: carId,
+          date: const LocalDate(2026, 9, 1),
+          itemIds: [oilId],
+          costCents: 10000,
+          mileageKm: 6000,
+        ),
+      );
+      await repos.setAppliedCarId(carId);
 
-    await pumpApp(
-      tester,
-      database: database,
-      dateContext: AppDateContext(
-        readSystemNow: () => DateTime(2026, 9, 10),
-        manualDate: const LocalDate(2026, 9, 10),
-      ),
-    );
-    await tester.pumpAndSettle();
-    await gotoTab(tester, '提醒');
+      await pumpApp(
+        tester,
+        database: database,
+        dateContext: AppDateContext(
+          readSystemNow: () => DateTime(2026, 9, 10),
+          manualDate: const LocalDate(2026, 9, 10),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await gotoTab(tester, '提醒');
 
-    // 全正常：同样平铺，无任何节头/折叠行（去分组后形态唯一）。
-    expect(find.textContaining('需要处理'), findsNothing);
-    expect(find.textContaining('一切正常'), findsNothing);
-    expect(find.textContaining('全部项目'), findsNothing);
-    expect(find.text('机油'), findsOneWidget);
-  });
+      // 全正常：同样平铺，无任何节头/折叠行（去分组后形态唯一）。
+      expect(find.textContaining('需要处理'), findsNothing);
+      expect(find.textContaining('一切正常'), findsNothing);
+      expect(find.textContaining('全部项目'), findsNothing);
+      expect(find.text('机油'), findsOneWidget);
+    },
+  );
 
   testWidgets('row status refreshes after a fresh record is saved', (
     tester,
@@ -897,9 +891,7 @@ void main() {
       expect(find.text('连接OBD'), findsNothing);
     });
 
-    testWidgets('开关开 + 有记忆：按钮显示（白态），直连成功转绿 + 信息卡', (
-      tester,
-    ) async {
+    testWidgets('开关开 + 有记忆：按钮显示（白态），直连成功转绿 + 信息卡', (tester) async {
       final database = await seedReady();
       final rig = DiagnosticsRig();
       await pumpApp(tester, database: database, extraOverrides: rig.overrides);
@@ -927,10 +919,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(find.byType(ObdReadingsCard), findsNothing);
-      expect(
-        obdButtonBackground(tester),
-        Colors.white.withValues(alpha: 0.16),
-      );
+      expect(obdButtonBackground(tester), Colors.white.withValues(alpha: 0.16));
     });
 
     testWidgets('点击信息卡进诊断页（诊断页复用同一连接）', (tester) async {
@@ -946,6 +935,66 @@ void main() {
       // 诊断页在栈顶（CVT 油温卡标题唯一；连接复用，不再走扫描）。
       expect(find.text('CVT 油温'), findsOneWidget);
       expect(find.text('已连接'), findsOneWidget);
+    });
+
+    testWidgets('全连接后底部「记录」换「诊断」tab；点诊断立即刷新全量，断开恢复「记录」', (tester) async {
+      final database = await seedReady();
+      final rig = DiagnosticsRig();
+      await pumpApp(tester, database: database, extraOverrides: rig.overrides);
+      expect(find.text('记录'), findsOneWidget);
+      expect(find.text('诊断'), findsNothing);
+
+      await tester.tap(find.text('连接OBD'));
+      await rig.advanceUntil(tester, find.text('39%'));
+      await rig.deliverChunks(tester);
+      // 排干提醒页后台轮询（油量/水温/里程）再切 tab，进诊断页的立即
+      // 刷新应把全量启用检测点各读一遍（含背景已在用的里程 01A6）。
+      await rig.drainPendingChunks(tester);
+      expect(find.text('记录'), findsNothing);
+      expect(find.text('诊断'), findsOneWidget);
+
+      final before = rig.mock.sentCommands.length;
+      await tester.tap(find.text('诊断'));
+      await tester.pump();
+      await tester.pump();
+      await rig.advanceUntil(tester, find.text('69℃'));
+      await rig.drainPendingChunks(tester);
+      expect(find.text('CVT 油温'), findsOneWidget);
+      expect(find.text('已连接'), findsOneWidget);
+      // 作为 tab 进入无返回键；进页立即刷新把全量启用检测点各读一遍。
+      expect(find.byTooltip('返回'), findsNothing);
+      expect(find.text('记录'), findsNothing);
+      final tail = rig.mock.sentCommands.skip(before);
+      expect(
+        tail,
+        containsAll(['012F', '0167', '0142', 'ATRV', '222301', '01A6']),
+      );
+
+      // 诊断 tab 上断开：失活兜底回提醒页，底部恢复「记录」。
+      await tester.tap(find.text('已连接'));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('诊断'), findsNothing);
+      expect(find.text('记录'), findsOneWidget);
+      expect(find.text('连接OBD'), findsOneWidget);
+    });
+
+    testWidgets('半连接：快速连接算成功（黄态无信息卡）也换诊断 tab', (tester) async {
+      final database = await seedReady();
+      final rig = DiagnosticsRig();
+      rig.mock.responses['0100'] = rigResp('NO DATA\r\r>');
+      await pumpApp(tester, database: database, extraOverrides: rig.overrides);
+
+      await tester.tap(find.text('连接OBD'));
+      await rig.advanceUntil(tester, find.text('诊断'));
+      expect(find.text('记录'), findsNothing);
+      expect(find.text('诊断'), findsOneWidget);
+      // 半连接非全连接：提醒页油量水温信息卡不显示，按钮转黄。
+      expect(find.byType(ObdReadingsCard), findsNothing);
+      expect(
+        obdButtonBackground(tester),
+        isNot(Colors.white.withValues(alpha: 0.16)),
+      );
     });
   });
 }
