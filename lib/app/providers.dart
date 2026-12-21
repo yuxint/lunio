@@ -201,7 +201,7 @@ final parkingCountdownProvider = FutureProvider<ParkingCountdown?>((ref) {
 /// 使用模式（ADR 0033）：保养模式 / 用车模式，默认保养模式。它是底部
 /// 导航形态与车辆诊断能力的总开关——AppShell 按它决定「记录↔诊断」
 /// 与本地插件显隐，提醒页按它决定 OBD 快速连接按钮与读数卡是否出现，
-/// 路由兜底也读它。开关入口在设置页「通用」分区第一行；旧
+/// 路由兜底也读它。开关入口在设置页「通用」分区第二行（通知提醒之后）；旧
 /// `diagnosticsEnabled=true` 在偏好门面里回退为用车模式。
 /// build 首行 watch 偏好纪元（ADR 0017）：写点 bump 后自动重算。
 final usageModeProvider = FutureProvider<UsageMode>((ref) {

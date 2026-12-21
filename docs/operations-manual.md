@@ -408,7 +408,7 @@ iOS 16.2+ 上停车倒计时另有系统托管的常驻实时卡片（锁屏 + �
 
 ### 5.8.1 使用模式（设置页，ADR 0033）
 
-设置页"通用"分区第一行"使用模式"（`settings_page.dart → UsageModeSettingRow`，两段式分段控件复用 `LunioSegmentedControl`：保养模式 / 用车模式，默认保养模式）→ 切换经动作层 `shell_actions.dart → setUsageMode` 写偏好 `usageMode`（wire 值 `maintenance` / `driving`）+ bump 偏好纪元（ADR 0017）→ `usageModeProvider` 重算 → `AppShell` 底部导航立即重组。**从用车模式切回保养模式时**，动作层在偏好写入后若 App 级 OBD 连接仍在（任意相位）调用 `disconnectManually()` 释放会话与轮询，不能留下无人消费的空转连接（ADR 0027/0033）；**保养模式切到用车模式不自动连接、不触发扫描**，由用户点提醒页"连接OBD"或进诊断 tab 走原连接流程。旧偏好键 `diagnosticsEnabled` 不再写入，仅在 `usageMode` 缺失时一次性回退（`'true'`=用车模式，否则保养模式）；旧诊断开关行已从设置页删除，我的页"进入诊断页"行已删除（两种模式都不显示），车辆卡"检测点"按钮两种模式都保留。使用模式属本机偏好：不进备份、恢复备份保留当前模式、清空数据回默认保养模式。
+设置页"通用"分区第二行"使用模式"（在"通知提醒"行之后；`settings_page.dart → UsageModeSettingRow`，两段式分段控件复用 `LunioSegmentedControl`：保养模式 / 用车模式，默认保养模式）→ 切换经动作层 `shell_actions.dart → setUsageMode` 写偏好 `usageMode`（wire 值 `maintenance` / `driving`）+ bump 偏好纪元（ADR 0017）→ `usageModeProvider` 重算 → `AppShell` 底部导航立即重组。**从用车模式切回保养模式时**，动作层在偏好写入后若 App 级 OBD 连接仍在（任意相位）调用 `disconnectManually()` 释放会话与轮询，不能留下无人消费的空转连接（ADR 0027/0033）；**保养模式切到用车模式不自动连接、不触发扫描**，由用户点提醒页"连接OBD"或进诊断 tab 走原连接流程。旧偏好键 `diagnosticsEnabled` 不再写入，仅在 `usageMode` 缺失时一次性回退（`'true'`=用车模式，否则保养模式）；旧诊断开关行已从设置页删除，我的页"进入诊断页"行已删除（两种模式都不显示），车辆卡"检测点"按钮两种模式都保留。使用模式属本机偏好：不进备份、恢复备份保留当前模式、清空数据回默认保养模式。
 
 底部导航：保养模式为「提醒 记录 [加油] 我的」，不显示本地插件；用车模式为「提醒 [本地插件…] 诊断 [加油] 我的」，本地插件按清单顺序插在提醒与诊断之间，加油仍由 `fuelPredictionEnabledProvider` 独立显隐。诊断 tab（`/diagnostics-tab`）在用车模式常驻、不依赖 OBD 连接相位（未连接/连接中/已连接/半连接/已断开都显示）；保养模式访问 `/diagnostics-tab`、用车模式访问 `/records`、或使用模式未就绪时访问这两条 tab 路由，壳层建帧后兜底回 `/reminders`。提醒页"连接OBD"按钮与油量水温信息卡仅用车模式显示（按钮还要求有设备记忆，卡片还要求全连接且两个探针有实时值）。
 
@@ -458,8 +458,8 @@ iOS 16.2+ 上停车倒计时另有系统托管的常驻实时卡片（锁屏 + �
 
 | 分区 | 行 | 行为 |
 |---|---|---|
-| 通用 | 使用模式 | 行内两段分段控件（保养模式 / 用车模式，见 5.8.1）；切换即持久化并重组底部导航，切回保养模式时断开 App 级 OBD 连接（ADR 0033） |
 | 通用 | 通知提醒 | 行尾"设置" → `showNotificationSettingsSheet`（sheet 形态不变，见 5.6） |
+| 通用 | 使用模式 | 行内两段分段控件（保养模式 / 用车模式，见 5.8.1）；切换即持久化并重组底部导航，切回保养模式时断开 App 级 OBD 连接（ADR 0033） |
 | 通用 | 主题模式 | 行内三段即改（见 5.8） |
 | 功能开关 | 加油预测 | 行内开关即改（见 5.9）；开启 toast"已开启，底部新增加油入口" |
 
@@ -471,7 +471,7 @@ iOS 16.2+ 上停车倒计时另有系统托管的常驻实时卡片（锁屏 + �
 
 ### 6.1 底部导航
 
-两种使用模式（ADR 0033，设置页"通用"第一行切换，默认保养模式）：保养模式为「提醒 记录 [加油] 我的」，不显示诊断与本地插件；用车模式为「提醒 [本地插件…] 诊断 [加油] 我的」，本地插件按 `localPluginsProvider` 清单顺序排在中部，诊断 tab 常驻、不依赖 OBD 连接相位。条件入口"加油"由 `fuelPredictionEnabledProvider` 独立控制（两模式均在记录/诊断之后、我的之前；路由 /fuel 常驻，开关关闭时 AppShell 兜底重定向回 /me）。
+两种使用模式（ADR 0033，设置页"通用"第二行切换（通知提醒行之后），默认保养模式）：保养模式为「提醒 记录 [加油] 我的」，不显示诊断与本地插件；用车模式为「提醒 [本地插件…] 诊断 [加油] 我的」，本地插件按 `localPluginsProvider` 清单顺序排在中部，诊断 tab 常驻、不依赖 OBD 连接相位。条件入口"加油"由 `fuelPredictionEnabledProvider` 独立控制（两模式均在记录/诊断之后、我的之前；路由 /fuel 常驻，开关关闭时 AppShell 兜底重定向回 /me）。
 
 `lib/features/shell/app_shell.dart → build`：按 `usageModeProvider`（未就绪按保养模式兜底）、`localPluginsProvider` 与 `fuelPredictionEnabledProvider` 组装 `_BottomNavItem`：提醒(0) → 用车模式时按清单顺序追加本地插件（嵌入插件 `embedded=true` 点击走 `/local-plugin?id=<id>`，`activePlugin` 命中时内容区渲染 `LocalPluginTabPage`（`local_plugin_tab.dart`，平台视图，无返回键、底栏保留）；旧式插件仍 `LocalPlugins.open`；清单未就绪/使用模式未就绪时该路由按住不渲染、壳层建帧后兜底 `/reminders`；未知/商城未选 id 兜底 `/reminders`）→ 用车模式「诊断」(4，`/diagnostics-tab`) / 保养模式「记录」(1) → 加油(2，开关开时) → 我的(3)。`/local-plugin` 为 `NoTransitionPage`（`AppShell.pluginId`，`localPluginTabIndex=5`）；AppShell initState 订阅 `LocalPlugins.activations` 并在用车模式切到对应插件 tab。壳层建帧后兜底：加油关闭时的 `/fuel` → `/me`；保养模式访问 `/diagnostics-tab`、用车模式访问 `/records`、或使用模式未就绪时访问这两条 tab 路由 → `/reminders`；`/local-plugin` 在保养模式或清单不匹配时同样兜底 `/reminders`。点击 → `dismissTransientUi`（收键盘/toast/snackbar，modal_feedback.dart）→ `context.go('/xx')` → NoTransitionPage 重建 AppShell。
 

@@ -162,7 +162,8 @@ class ThemeModeSettingRow extends StatelessWidget {
 
 /// 使用模式二段选择（保养模式/用车模式）→ onChanged → 写偏好 →
 /// usageModeProvider 刷新 → 底部导航与诊断入口生效。容器与
-/// [ThemeModeSettingRow] 同款（设置页「通用」分区第一行，ADR 0033）。
+/// [ThemeModeSettingRow] 同款（设置页「通用」分区第二行、通知提醒行之后，
+/// ADR 0033）。
 class UsageModeSettingRow extends StatelessWidget {
   const UsageModeSettingRow({required this.mode, required this.onChanged});
 

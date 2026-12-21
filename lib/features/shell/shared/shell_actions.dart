@@ -228,7 +228,7 @@ Future<void> setDeveloperModeEnabled(WidgetRef ref, bool enabled) async {
   ref.read(preferencesEpochProvider.notifier).bump();
 }
 
-/// 切换使用模式（设置页"通用"分区第一行，ADR 0033）：写偏好 + bump 偏好
+/// 切换使用模式（设置页"通用"分区第二行、通知提醒之后，ADR 0033）：写偏好 + bump 偏好
 /// 纪元（usageModeProvider 随纪元重算，底部导航、提醒页快速连接按钮
 /// 与路由兜底随之切换）。切到保养模式时的收尾：断开 App 级诊断连接
 /// （ADR 0027）——提醒页按钮、读数卡与诊断 tab 都随模式消失，连接不

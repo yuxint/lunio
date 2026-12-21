@@ -1,8 +1,8 @@
 // 设置页（/settings，pushed 子页，ADR 0028）：我的页的二级整合页面。
 //
-// 「通用」分区 = 使用模式二段选择（保养模式/用车模式，ADR 0033；底部
-// 导航与诊断入口的总开关）+ 通知提醒行（点行弹现有通知设置 sheet，表单
-// 与保存/取消不变）+ 主题模式三段选择（行内即改）；「功能开关」分区 =
+// 「通用」分区 = 通知提醒行（点行弹现有通知设置 sheet，表单与保存/取消
+// 不变）+ 使用模式二段选择（保养模式/用车模式，ADR 0033；底部导航与诊断
+// 入口的总开关）+ 主题模式三段选择（行内即改）；「功能开关」分区 =
 // 加油预测开关（保留开启 toast）。2026-11-16 拍板：二级菜单用独立页面
 // 形态，不用 sheet 叠 sheet；通知设置保留自己的 sheet。
 //
@@ -55,10 +55,7 @@ class SettingsPage extends ConsumerWidget {
           LunioSection(
             title: '通用',
             children: [
-              UsageModeSettingRow(
-                mode: usageMode,
-                onChanged: (mode) => setUsageMode(ref, mode),
-              ),
+              // 行序：通知提醒第一、使用模式第二、主题模式第三。
               ProfileSettingRow(
                 title: '通知提醒',
                 subtitle: notificationSettings.when(
@@ -68,6 +65,10 @@ class SettingsPage extends ConsumerWidget {
                 ),
                 trailingLabel: '设置',
                 onTap: () => showNotificationSettingsSheet(context, ref),
+              ),
+              UsageModeSettingRow(
+                mode: usageMode,
+                onChanged: (mode) => setUsageMode(ref, mode),
               ),
               ThemeModeSettingRow(
                 mode: themeMode.maybeWhen(

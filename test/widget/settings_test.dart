@@ -536,14 +536,19 @@ void main() {
       await pumpApp(tester);
       await createDefaultCar(tester);
 
-      // 使用模式替代车辆诊断开关（ADR 0033）：设置页「通用」第一行是
-      // 保养模式/用车模式两段；「功能开关」只留加油预测，且不经开发者
+      // 使用模式替代车辆诊断开关（ADR 0033）：设置页「通用」行序为通知
+      // 提醒、使用模式、主题模式；「功能开关」只留加油预测，且不经开发者
       // 模式即可见。
       await openSettingsPage(tester);
       expect(find.text('通用'), findsOneWidget);
       expect(find.text('使用模式'), findsOneWidget);
       expect(find.text('保养模式'), findsOneWidget);
       expect(find.text('用车模式'), findsOneWidget);
+      final notifyTop = tester.getTopLeft(find.text('通知提醒')).dy;
+      final usageTop = tester.getTopLeft(find.text('使用模式')).dy;
+      final themeTop = tester.getTopLeft(find.text('主题模式')).dy;
+      expect(notifyTop, lessThan(usageTop));
+      expect(usageTop, lessThan(themeTop));
       expect(find.text('功能开关'), findsOneWidget);
       expect(find.text('加油预测'), findsOneWidget);
       expect(find.text('车辆诊断'), findsNothing);

@@ -103,7 +103,7 @@ class ProfilePreviewPageState extends ConsumerState<ProfilePreviewPage> {
           children: [
             ProfileSettingRow(
               title: '设置',
-              subtitle: '使用模式、通知提醒、主题模式、功能开关',
+              subtitle: '通知提醒、使用模式、主题模式、功能开关',
               trailingLabel: '查看',
               onTap: () => context.push('/settings'),
             ),
