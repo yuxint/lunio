@@ -52,7 +52,7 @@
 //   │    └─ defaultMaintenanceBootstrapProvider（首启灌入车型库/默认项目）
 //   │         └─ vehicleModelsProvider
 //   ├─ defaultItemsTemplateProvider（向导默认模板 family，挂 builtInCatalogRepository）
-//   ├─ diagnosticsEnabledProvider（诊断开关，偏好纪元）
+//   ├─ usageModeProvider（使用模式，偏好纪元）
 //   ├─ diagnosticsProbesProvider（每车检测点 family，写点直失效模型）
 //   └─ 加油域 provider：开关/当前车设置/加油记录（family + applied 派生）
 //      在本文件；省份/油品/手填价/数据源/油价控制器/生效链在
@@ -86,6 +86,7 @@ import '../domain/entities/maintenance_record.dart';
 import '../domain/entities/notification_settings.dart';
 import '../domain/entities/parking_countdown.dart';
 import '../domain/entities/powertrain_type.dart';
+import '../domain/entities/usage_mode.dart';
 import '../domain/entities/vehicle_default_maintenance_item.dart';
 import '../domain/entities/vehicle_model.dart';
 
@@ -197,14 +198,15 @@ final parkingCountdownProvider = FutureProvider<ParkingCountdown?>((ref) {
 
 // ---------------- 车辆诊断 ----------------
 
-/// 车辆诊断功能开关（开发者模式工具页"车辆诊断"的显隐开关）。'true'
-/// 才算开、默认关；开关入口与入口行都在"我的"页开发者区块（见
-/// profile_page.dart），关开发者模式时动作层连带置 false（shell_actions
-/// 的 setDeveloperModeEnabled）。
+/// 使用模式（ADR 0033）：保养模式 / 用车模式，默认保养模式。它是底部
+/// 导航形态与车辆诊断能力的总开关——AppShell 按它决定「记录↔诊断」
+/// 与本地插件显隐，提醒页按它决定 OBD 快速连接按钮与读数卡是否出现，
+/// 路由兜底也读它。开关入口在设置页「通用」分区第一行；旧
+/// `diagnosticsEnabled=true` 在偏好门面里回退为用车模式。
 /// build 首行 watch 偏好纪元（ADR 0017）：写点 bump 后自动重算。
-final diagnosticsEnabledProvider = FutureProvider<bool>((ref) {
+final usageModeProvider = FutureProvider<UsageMode>((ref) {
   ref.watch(preferencesEpochProvider);
-  return ref.watch(lunioPreferencesProvider).getDiagnosticsEnabled();
+  return ref.watch(lunioPreferencesProvider).getUsageMode();
 });
 
 /// ECU 自动同步开关（ADR 0026 + ADR 0030，同一开关管两件事）：开关开时，
@@ -620,7 +622,8 @@ final nativeWidgetsProvider = Provider<NativeWidgets>((ref) {
 });
 
 /// 当前安装包内的本地插件清单（通用能力，随安装包固定，进程内无需逐出）。
-/// 底部导航在「加油」后为清单中的插件追加入口；无插件时为空表。
+/// 底部导航在用车模式下把清单中的插件入口插在「提醒」与「诊断」之间
+/// （ADR 0033）；保养模式不显示；无插件时为空表。
 final localPluginsProvider = FutureProvider<List<LocalPlugin>>((ref) async {
   return LocalPlugins.list();
 });

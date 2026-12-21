@@ -11,10 +11,13 @@ import 'package:lunio/core/date/app_date_context.dart';
 
 import 'package:lunio/core/date/local_date.dart';
 import 'package:lunio/data/database/app_database.dart';
+import 'package:lunio/data/preferences/app_preferences.dart';
+import 'package:lunio/features/shell/diagnostics/diagnostics_connection_controller.dart';
 import 'package:lunio/features/shell/reminders/obd_quick_connect.dart';
 import 'package:lunio/domain/entities/car.dart';
 import 'package:lunio/domain/entities/maintenance_record.dart';
 import 'package:lunio/domain/entities/sync_metadata.dart';
+import 'package:lunio/domain/entities/usage_mode.dart';
 import '../helpers/builders.dart';
 import '../helpers/diagnostics_fixture.dart';
 import '../helpers/widget_app.dart';
@@ -861,7 +864,7 @@ void main() {
     expect((await repository.listCars()).single.currentMileageKm, 10000);
   });
   group('OBD 快速连接（ADR 0027）', () {
-    /// 播种一辆车 + 诊断开关开 + 设备记忆 dev-1，泵起 App（提醒页首屏）。
+    /// 播种一辆车 + 用车模式 + 设备记忆 dev-1，泵起 App（提醒页首屏）。
     Future<AppDatabase> seedReady() async {
       final database = AppDatabase.inMemory();
       addTearDown(database.close);
@@ -869,7 +872,10 @@ void main() {
       await repository.ensureBootstrapData();
       final carId = await repository.insertCarForTest(defaultCar());
       await repository.setAppliedCarId(carId);
-      await repository.setPreferenceValue('diagnosticsEnabled', 'true');
+      await repository.setPreferenceValue(
+        LunioPreferences.usageModeKey,
+        UsageMode.driving.wire,
+      );
       await repository.setPreferenceValue('lastObdDeviceId', 'dev-1');
       return database;
     }
@@ -885,13 +891,41 @@ void main() {
       return button.style!.backgroundColor!.resolve(const {})!;
     }
 
-    testWidgets('无开关无记忆：按钮不显示', (tester) async {
-      await pumpApp(tester);
-      await createDefaultCar(tester);
+    testWidgets('保养模式有设备记忆也不显示按钮，且无诊断 tab', (tester) async {
+      final database = AppDatabase.inMemory();
+      addTearDown(database.close);
+      final repository = testRepository(database);
+      await repository.ensureBootstrapData();
+      final carId = await repository.insertCarForTest(defaultCar());
+      await repository.setAppliedCarId(carId);
+      await repository.setPreferenceValue('lastObdDeviceId', 'dev-1');
+      await pumpApp(tester, database: database);
+
       expect(find.text('连接OBD'), findsNothing);
+      expect(find.byType(ObdReadingsCard), findsNothing);
+      expect(find.text('诊断'), findsNothing);
+      expect(find.text('记录'), findsOneWidget);
     });
 
-    testWidgets('开关开 + 有记忆：按钮显示（白态），直连成功转绿 + 信息卡', (tester) async {
+    testWidgets('用车模式无设备记忆：按钮不显示，诊断 tab 仍在', (tester) async {
+      final database = AppDatabase.inMemory();
+      addTearDown(database.close);
+      final repository = testRepository(database);
+      await repository.ensureBootstrapData();
+      final carId = await repository.insertCarForTest(defaultCar());
+      await repository.setAppliedCarId(carId);
+      await repository.setPreferenceValue(
+        LunioPreferences.usageModeKey,
+        UsageMode.driving.wire,
+      );
+      await pumpApp(tester, database: database);
+
+      expect(find.text('连接OBD'), findsNothing);
+      expect(find.text('诊断'), findsOneWidget);
+      expect(find.text('记录'), findsNothing);
+    });
+
+    testWidgets('用车模式 + 有记忆：按钮显示（白态），直连成功转绿 + 信息卡', (tester) async {
       final database = await seedReady();
       final rig = DiagnosticsRig();
       await pumpApp(tester, database: database, extraOverrides: rig.overrides);
@@ -937,12 +971,14 @@ void main() {
       expect(find.text('已连接'), findsOneWidget);
     });
 
-    testWidgets('全连接后底部「记录」换「诊断」tab；点诊断立即刷新全量，断开恢复「记录」', (tester) async {
+    testWidgets('用车模式诊断 tab 与连接无关常驻；点诊断立即刷新全量，断开仍留在诊断 tab', (tester) async {
       final database = await seedReady();
       final rig = DiagnosticsRig();
       await pumpApp(tester, database: database, extraOverrides: rig.overrides);
-      expect(find.text('记录'), findsOneWidget);
-      expect(find.text('诊断'), findsNothing);
+      // ADR 0033：用车模式底部常驻诊断 tab，不依赖 OBD 是否连接。
+      expect(find.text('记录'), findsNothing);
+      expect(find.text('诊断'), findsOneWidget);
+      expect(find.text('连接OBD'), findsOneWidget);
 
       await tester.tap(find.text('连接OBD'));
       await rig.advanceUntil(tester, find.text('39%'));
@@ -950,6 +986,7 @@ void main() {
       // 排干提醒页后台轮询（油量/水温/里程）再切 tab，进诊断页的立即
       // 刷新应把全量启用检测点各读一遍（含背景已在用的里程 01A6）。
       await rig.drainPendingChunks(tester);
+      // 连接成功后 tab 结构不变。
       expect(find.text('记录'), findsNothing);
       expect(find.text('诊断'), findsOneWidget);
 
@@ -970,23 +1007,47 @@ void main() {
         containsAll(['012F', '0167', '0142', 'ATRV', '222301', '01A6']),
       );
 
-      // 诊断 tab 上断开：失活兜底回提醒页，底部恢复「记录」。
+      // 诊断 tab 上点已连接 = 手动断开：不再兜底切回提醒页（ADR 0033），
+      // 相位落未连接但 tab 结构只由使用模式决定。
       await tester.tap(find.text('已连接'));
       await tester.pump();
       await tester.pump();
-      expect(find.text('诊断'), findsNothing);
-      expect(find.text('记录'), findsOneWidget);
+      expect(find.text('已连接'), findsNothing);
+      expect(find.text('诊断'), findsOneWidget);
+      expect(find.text('记录'), findsNothing);
+
+      // 切回提醒页：白态按钮仍在、信息卡消失；诊断 tab 继续存在。
+      await tester.tap(find.text('提醒'));
+      await tester.pumpAndSettle();
       expect(find.text('连接OBD'), findsOneWidget);
+      expect(find.byType(ObdReadingsCard), findsNothing);
+      expect(obdButtonBackground(tester), Colors.white.withValues(alpha: 0.16));
+      expect(find.text('诊断'), findsOneWidget);
+      expect(find.text('记录'), findsNothing);
     });
 
-    testWidgets('半连接：快速连接算成功（黄态无信息卡）也换诊断 tab', (tester) async {
+    testWidgets('半连接：快速连接算成功（黄态无信息卡），诊断 tab 始终在', (tester) async {
       final database = await seedReady();
       final rig = DiagnosticsRig();
       rig.mock.responses['0100'] = rigResp('NO DATA\r\r>');
       await pumpApp(tester, database: database, extraOverrides: rig.overrides);
+      expect(find.text('记录'), findsNothing);
+      expect(find.text('诊断'), findsOneWidget);
 
       await tester.tap(find.text('连接OBD'));
-      await rig.advanceUntil(tester, find.text('诊断'));
+      // 用车模式下「诊断」tab 从首帧就在，不能再拿它当半连接完成的信号；
+      // 改为逐拍递送至控制器相位真正落到 halfConnected。
+      var phase = DiagnosticsConnectionPhase.idle;
+      for (var step = 0; step < 20; step++) {
+        phase = tester
+            .widget<ObdQuickConnectButton>(find.byType(ObdQuickConnectButton))
+            .phase;
+        if (phase == DiagnosticsConnectionPhase.halfConnected) {
+          break;
+        }
+        await rig.deliverChunks(tester);
+      }
+      expect(phase, DiagnosticsConnectionPhase.halfConnected);
       expect(find.text('记录'), findsNothing);
       expect(find.text('诊断'), findsOneWidget);
       // 半连接非全连接：提醒页油量水温信息卡不显示，按钮转黄。

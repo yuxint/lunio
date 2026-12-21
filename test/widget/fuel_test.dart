@@ -36,7 +36,9 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
 
     expect(find.text('加油预测'), findsOneWidget);
-    expect(find.byType(Switch), findsNWidgets(2));
+    // 车辆诊断开关已由使用模式取代（ADR 0033），「功能开关」只剩加油预测
+    // 一个开关。
+    expect(find.byType(Switch), findsOneWidget);
 
     // 打开开关：返回我的页，底部导航实时出现加油 tab（无需重启 App）。
     await tester.tap(find.byType(Switch).first);

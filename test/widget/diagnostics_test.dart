@@ -32,8 +32,9 @@
 // 现；advanceRound 一拍时钟进下一轮。零真实定时器——用例收尾只泵帧
 // （pop 起始帧/移除帧），无 pending timer 排空负担。
 //
-// 导航一律走真实入口（诊断页 = 我的页开发者区块「进入诊断页」行，
-// context.push 真入栈；管理 sheet = 我的页车辆卡「检测点」按钮）。
+// 导航一律走真实入口（ADR 0033）：诊断页 = 用车模式下的底部「诊断」tab
+// （AppShell 壳内，无返回键；离开 = 切回「我的」tab）；管理 sheet = 我的页
+// 车辆卡「检测点」按钮（两种使用模式都保留）。
 //
 // 播种必须在 pumpApp 之前：装配后直写库不会触发 provider 失效（例外：
 // 最后读数持久化用例在装配后直写并手动逐出 family，见该用例注释）。
@@ -47,12 +48,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:lunio/data/database/app_database.dart';
 import 'package:lunio/data/preferences/app_preferences.dart';
 import 'package:lunio/domain/entities/diagnostics_probe.dart';
+import 'package:lunio/domain/entities/usage_mode.dart';
 import 'package:lunio/features/shell/diagnostics/ble_obd_errors.dart';
 import 'package:lunio/features/shell/diagnostics/ble_scan_entries.dart';
 import 'package:lunio/features/shell/diagnostics/elm327_session.dart';
 import 'package:lunio/features/shell/diagnostics/mock_obd_transport.dart';
 import 'package:lunio/features/shell/diagnostics/obd_runtime.dart';
 import 'package:lunio/features/shell/diagnostics/obd_verification_commands.dart';
+import 'package:lunio/features/shell/reminders/obd_quick_connect.dart';
 import 'package:lunio/features/shell/shared/shell_shared.dart';
 import 'package:lunio/app/providers.dart';
 import 'package:lunio/core/theme/lunio_tokens.dart';
@@ -111,30 +114,25 @@ Future<int> appliedCarId(AppDatabase database) async {
   return cars.first.id;
 }
 
-/// 离开页面（点返回键）：每用例固定收尾。三次泵帧=pop 起始帧→转场
-/// 完成帧→路由移除帧（页面离树，State.dispose 只摘接缝与作用域，
-/// App 级连接保持，ADR 0027）；会话定时全是门闩 Completer（非定时
-/// 器），无需冲刷。
+/// 离开诊断 tab（切回「我的」tab，对应旧 pushed 页返回后落点）：每用例
+/// 固定收尾。诊断 tab 无返回键，切 tab 走 NoTransitionPage；离开后诊断页
+/// 离树，State.dispose 只摘接缝与诊断作用域，App 级连接保持（ADR 0027）。
+/// 会话定时全是门闩 Completer（非定时器），pumpAndSettle 不会挂起。
 Future<void> leavePageAndFlush(WidgetTester tester) async {
-  await tester.tap(find.byTooltip('返回'));
-  // 三拍时长泵：tap 回调在事件冲刷里触发 pop；转场动画进度随假时钟流
-  // 逝推进（零时长泵不动它），300ms 转场走完并结算路由移除帧；末拍收
-  // dispose 链与重建帧。会话定时全是门闩 Completer（非定时器），无需
-  // 冲刷。
-  await tester.pump(const Duration(milliseconds: 300));
-  await tester.pump(const Duration(milliseconds: 300));
-  await tester.pump(const Duration(milliseconds: 300));
+  await gotoTab(tester, '我的');
 }
 
-/// 种子开发者模式与诊断开关（必须在 pumpApp 之前）。obdDeviceId 默认
+/// 种子用车模式与设备记忆（必须在 pumpApp 之前）。obdDeviceId 默认
 /// 'dev-1'（票 07 直连记忆路径的种子）；传 null 模拟无记忆首用。
-Future<void> seedDeveloperDiagnostics(
+Future<void> seedDrivingModeDiagnostics(
   AppDatabase database, {
   String? obdDeviceId = 'dev-1',
 }) async {
   final bundle = testRepository(database);
-  await bundle.setPreferenceValue('developerModeEnabled', 'true');
-  await bundle.setPreferenceValue('diagnosticsEnabled', 'true');
+  await bundle.setPreferenceValue(
+    LunioPreferences.usageModeKey,
+    UsageMode.driving.wire,
+  );
   if (obdDeviceId != null) {
     await bundle.setPreferenceValue('lastObdDeviceId', obdDeviceId);
   }
@@ -148,20 +146,17 @@ Future<void> seedDeveloperDiagnostics(
   }
 }
 
-/// 打开诊断页（真实入口）：我的页 → 滚到入口行 → 点行尾"进入"按钮
-/// （ProfileSettingRow 只有行尾 TextButton 可点，settings_test 同款）。
+/// 打开诊断页（真实入口，ADR 0033）：用车模式底部导航点「诊断」tab
+/// → AppShell(selectedIndex=4) 内的 DiagnosticsPage(showBack:false)。
+/// tap + 首帧泵建页 + 一拍时长泵（tab 无转场，该拍让页面首帧后的连接
+/// 启动、检测点 provider 读取与扫描 sheet 打开动画推进；连接完成仍需用
+/// 例自己递送门闩）。保留旧 pushed 入口的时序约定。
 Future<void> openDiagnosticsPage(WidgetTester tester) async {
-  await gotoTab(tester, '我的');
-  await tester.ensureVisible(find.text('进入'));
-  await tester.pumpAndSettle();
-  await tester.tap(find.text('进入'));
-  // pump 1：入口回调在事件冲刷里触发 push（本帧仍是我的页）；pump 2：
-  // 一拍时长泵走完 300ms 转场（动画进度随假时钟流逝推进，零时长泵
-  // 不动它——不补这拍页面停在半滑入位，页内 tap 全部落空）。
+  final tab = find.text('诊断');
+  expect(tab, findsOneWidget, reason: '用车模式底部导航缺少「诊断」tab');
+  await tester.tap(tab);
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 400));
-  // 页面已在栈顶（下层我的页 offstage，finder 默认跳过）。2026-11-16
-  // 起我的页不再有「车辆诊断」开关行（迁设置页），标题只有页面一处。
   expect(find.text('车辆诊断'), findsOneWidget);
 }
 
@@ -188,7 +183,7 @@ void main() {
       final database = AppDatabase.inMemory();
       addTearDown(database.close);
       final rig = DiagnosticsRig();
-      await seedDeveloperDiagnostics(database);
+      await seedDrivingModeDiagnostics(database);
       await pumpApp(tester, database: database, extraOverrides: rig.overrides);
       await openDiagnosticsPage(tester);
 
@@ -256,7 +251,7 @@ void main() {
       addTearDown(database.close);
       await seedAppliedCar(database, tankCapacity: 55, totalTankCapacity: 60);
       final rig = DiagnosticsRig();
-      await seedDeveloperDiagnostics(database);
+      await seedDrivingModeDiagnostics(database);
       await pumpApp(tester, database: database, extraOverrides: rig.overrides);
       await openDiagnosticsPage(tester);
       await rig.advanceUntil(tester, find.text('39%'));
@@ -277,7 +272,7 @@ void main() {
         responses: rigStandardResponses()
           ..['0167'] = rigResp('41 67 03 3C 00 \r\r>'),
       );
-      await seedDeveloperDiagnostics(database);
+      await seedDrivingModeDiagnostics(database);
       await pumpApp(tester, database: database, extraOverrides: rig.overrides);
       await openDiagnosticsPage(tester);
       await rig.advanceUntil(tester, find.text('20℃'));
@@ -299,7 +294,7 @@ void main() {
       final rig = DiagnosticsRig(
         responses: rigStandardResponses()..remove('0167'),
       );
-      await seedDeveloperDiagnostics(database);
+      await seedDrivingModeDiagnostics(database);
       await pumpApp(tester, database: database, extraOverrides: rig.overrides);
       await openDiagnosticsPage(tester);
 
@@ -339,7 +334,7 @@ void main() {
       final database = AppDatabase.inMemory();
       addTearDown(database.close);
       final rig = DiagnosticsRig();
-      await seedDeveloperDiagnostics(database);
+      await seedDrivingModeDiagnostics(database);
       await pumpApp(tester, database: database, extraOverrides: rig.overrides);
       await openDiagnosticsPage(tester);
       await rig.advanceUntil(tester, find.text('39%'));
@@ -353,14 +348,14 @@ void main() {
       // 与页面无关，不再拿它当退栈标记——ADR 0029 后它是常驻入口）。
       expect(find.text('车辆诊断'), findsNothing);
     });
-    testWidgets('清空数据断开 App 级 OBD 连接（诊断开关随偏好清除）', (tester) async {
+    testWidgets('清空数据断开 App 级 OBD 连接（使用模式随偏好回到默认保养模式）', (tester) async {
       final database = AppDatabase.inMemory();
       addTearDown(database.close);
       final rig = DiagnosticsRig();
       final notificationCalls = <MethodCall>[];
       final cleanupNotifications = mockAndroidNotifications(notificationCalls);
       try {
-        await seedDeveloperDiagnostics(database);
+        await seedDrivingModeDiagnostics(database);
         await pumpApp(
           tester,
           database: database,
@@ -374,9 +369,9 @@ void main() {
         await leavePageAndFlush(tester);
         expect(rig.mock.disconnectCalls, 0);
 
-        // 清空数据删除全部偏好：diagnosticsEnabled 回默认关、
-        // lastObdDeviceId 清空，入口全部隐藏。连接必须一起释放，不能
-        // 继续无人消费地轮询（ADR 0027「关闭断开、不留给空转轮询」）。
+        // 清空数据删除全部偏好：usageMode 回默认保养模式、lastObdDeviceId
+        // 清空，诊断入口全部隐藏。连接必须一起释放，不能继续无人消费地
+        // 轮询（ADR 0027「关闭断开、不留给空转轮询」）。
         await tester.tap(find.widgetWithText(TextButton, '清空'));
         await tester.pumpAndSettle();
         await tester.tap(find.widgetWithText(FilledButton, '清空'));
@@ -385,12 +380,57 @@ void main() {
         expect(find.text('已清空数据'), findsOneWidget);
         expect(rig.mock.disconnectCalls, 1);
         final bundle = testRepository(database);
+        expect(
+          await bundle.getPreferenceValue(LunioPreferences.usageModeKey),
+          isNull,
+        );
         expect(await bundle.getPreferenceValue('diagnosticsEnabled'), isNull);
         expect(await bundle.getPreferenceValue('lastObdDeviceId'), isNull);
         await drainToastTimer(tester);
       } finally {
         cleanupNotifications();
       }
+    });
+
+    testWidgets('用车模式切回保养模式：断开 App 级连接并隐藏全部诊断入口', (tester) async {
+      final database = AppDatabase.inMemory();
+      addTearDown(database.close);
+      final rig = DiagnosticsRig();
+      await seedDrivingModeDiagnostics(database);
+      await pumpApp(tester, database: database, extraOverrides: rig.overrides);
+      await openDiagnosticsPage(tester);
+      await rig.advanceUntil(tester, find.text('39%'));
+      expect(rig.mock.disconnectCalls, 0);
+
+      // 离页不断开（ADR 0027），App 级连接继续服务提醒页。
+      await leavePageAndFlush(tester);
+      expect(rig.mock.disconnectCalls, 0);
+
+      // 我的页 → 设置 → 通用「使用模式」切回保养模式。
+      await tester.tap(find.text('查看'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('使用模式'), findsOneWidget);
+      await tester.tap(find.text('保养模式'));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(rig.mock.disconnectCalls, 1);
+      expect(
+        await testRepository(database).getUsageMode(),
+        UsageMode.maintenance,
+      );
+
+      // 返回我的页：底部恢复「记录」、无「诊断」；提醒页无连接按钮与信息卡。
+      await tester.tap(find.byTooltip('返回'));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('记录'), findsOneWidget);
+      expect(find.text('诊断'), findsNothing);
+      await gotoTab(tester, '提醒');
+      expect(find.text('连接OBD'), findsNothing);
+      expect(find.byType(ObdReadingsCard), findsNothing);
     });
 
     testWidgets('删除最后一辆车断开 App 级 OBD 连接', (tester) async {
@@ -400,7 +440,7 @@ void main() {
       final notificationCalls = <MethodCall>[];
       final cleanupNotifications = mockAndroidNotifications(notificationCalls);
       try {
-        await seedDeveloperDiagnostics(database);
+        await seedDrivingModeDiagnostics(database);
         await pumpApp(
           tester,
           database: database,
@@ -435,7 +475,7 @@ void main() {
       final database = AppDatabase.inMemory();
       addTearDown(database.close);
       final rig = DiagnosticsRig();
-      await seedDeveloperDiagnostics(database);
+      await seedDrivingModeDiagnostics(database);
       await pumpApp(tester, database: database, extraOverrides: rig.overrides);
       await openDiagnosticsPage(tester);
       await rig.advanceUntil(tester, find.text('39%'));
@@ -485,7 +525,7 @@ void main() {
       final database = AppDatabase.inMemory();
       addTearDown(database.close);
       final rig = DiagnosticsRig();
-      await seedDeveloperDiagnostics(database);
+      await seedDrivingModeDiagnostics(database);
       await pumpApp(tester, database: database, extraOverrides: rig.overrides);
       await openDiagnosticsPage(tester);
       await rig.advanceUntil(tester, find.text('39%'));
@@ -519,7 +559,7 @@ void main() {
       final database = AppDatabase.inMemory();
       addTearDown(database.close);
       final rig = DiagnosticsRig();
-      await seedDeveloperDiagnostics(database);
+      await seedDrivingModeDiagnostics(database);
       await pumpApp(tester, database: database, extraOverrides: rig.overrides);
 
       // 入口已迁出诊断页（ADR 0029）：我的页车辆卡「检测点」按钮。
@@ -563,7 +603,7 @@ void main() {
       final seededId = (await repo.listProbes(
         carId,
       )).firstWhere((p) => p.name == '节气门').id!;
-      await seedDeveloperDiagnostics(database);
+      await seedDrivingModeDiagnostics(database);
       await pumpApp(tester, database: database, extraOverrides: rig.overrides);
 
       // 管理 sheet → 自定义卡片（最后一张）编辑 → 表单回填。
@@ -621,7 +661,7 @@ void main() {
       final database = AppDatabase.inMemory();
       addTearDown(database.close);
       final rig = DiagnosticsRig();
-      await seedDeveloperDiagnostics(database);
+      await seedDrivingModeDiagnostics(database);
       await pumpApp(tester, database: database, extraOverrides: rig.overrides);
 
       await openProbeManagementSheet(tester);
@@ -658,7 +698,7 @@ void main() {
       await repo.saveProbe(
         DiagnosticsProbe(carId: carId, name: '节气门', command: '0111'),
       );
-      await seedDeveloperDiagnostics(database);
+      await seedDrivingModeDiagnostics(database);
       await pumpApp(tester, database: database, extraOverrides: rig.overrides);
 
       // 管理 sheet → 自定义卡片删除 → 确认框。删除按钮收在 sheet 作用
@@ -686,7 +726,7 @@ void main() {
       final database = AppDatabase.inMemory();
       addTearDown(database.close);
       final rig = DiagnosticsRig();
-      await seedDeveloperDiagnostics(database);
+      await seedDrivingModeDiagnostics(database);
       await pumpApp(tester, database: database, extraOverrides: rig.overrides);
 
       await openProbeManagementSheet(tester);
@@ -718,7 +758,7 @@ void main() {
       final database = AppDatabase.inMemory();
       addTearDown(database.close);
       final rig = DiagnosticsRig();
-      await seedDeveloperDiagnostics(database);
+      await seedDrivingModeDiagnostics(database);
       await pumpApp(tester, database: database, extraOverrides: rig.overrides);
       await openDiagnosticsPage(tester);
       await rig.advanceUntil(tester, find.text('39%'));
@@ -796,7 +836,7 @@ void main() {
       final database = AppDatabase.inMemory();
       addTearDown(database.close);
       final rig = DiagnosticsRig();
-      await seedDeveloperDiagnostics(database, obdDeviceId: null);
+      await seedDrivingModeDiagnostics(database, obdDeviceId: null);
       await pumpApp(tester, database: database, extraOverrides: rig.overrides);
       await openDiagnosticsPage(tester);
       // 无记忆 → 自动开扫描 sheet：相位徽标"扫描中" + sheet 标题（状态
@@ -840,7 +880,7 @@ void main() {
       final database = AppDatabase.inMemory();
       addTearDown(database.close);
       final rig = DiagnosticsRig();
-      await seedDeveloperDiagnostics(database, obdDeviceId: null);
+      await seedDrivingModeDiagnostics(database, obdDeviceId: null);
       await pumpApp(tester, database: database, extraOverrides: rig.overrides);
       await openDiagnosticsPage(tester);
       await tester.pump();
@@ -880,7 +920,7 @@ void main() {
       final database = AppDatabase.inMemory();
       addTearDown(database.close);
       final rig = DiagnosticsRig();
-      await seedDeveloperDiagnostics(database, obdDeviceId: null);
+      await seedDrivingModeDiagnostics(database, obdDeviceId: null);
       await pumpApp(tester, database: database, extraOverrides: rig.overrides);
       await openDiagnosticsPage(tester);
       await tester.pump();
@@ -937,7 +977,7 @@ void main() {
       final database = AppDatabase.inMemory();
       addTearDown(database.close);
       final rig = DiagnosticsRig();
-      await seedDeveloperDiagnostics(database);
+      await seedDrivingModeDiagnostics(database);
       await pumpApp(tester, database: database, extraOverrides: rig.overrides);
       await openDiagnosticsPage(tester);
       await rig.advanceUntil(tester, find.text('已连接'));
@@ -998,7 +1038,7 @@ void main() {
         );
       }
 
-      await seedDeveloperDiagnostics(database, obdDeviceId: null);
+      await seedDrivingModeDiagnostics(database, obdDeviceId: null);
       await pumpApp(
         tester,
         database: database,
@@ -1053,7 +1093,7 @@ void main() {
         BleObdLinkErrorKind.permissionDenied,
       );
       await seedAppliedCar(database, tankCapacity: 50);
-      await seedDeveloperDiagnostics(database, obdDeviceId: null);
+      await seedDrivingModeDiagnostics(database, obdDeviceId: null);
       await pumpApp(tester, database: database, extraOverrides: rig.overrides);
       await gotoTab(tester, '我的');
       await tester.pumpAndSettle();
@@ -1107,7 +1147,7 @@ void main() {
           '012F': rigResp('NO DATA\r\r>'),
         },
       );
-      await seedDeveloperDiagnostics(database);
+      await seedDrivingModeDiagnostics(database);
       await pumpApp(tester, database: database, extraOverrides: rig.overrides);
       await openDiagnosticsPage(tester);
 
@@ -1153,7 +1193,7 @@ void main() {
         responses: rigStandardResponses()..remove('012F'),
       );
       await seedAppliedCar(database);
-      await seedDeveloperDiagnostics(database);
+      await seedDrivingModeDiagnostics(database);
       await pumpApp(tester, database: database, extraOverrides: rig.overrides);
       await gotoTab(tester, '我的');
       await tester.pumpAndSettle();
@@ -1264,7 +1304,7 @@ void main() {
       addTearDown(database.close);
       final rig = DiagnosticsRig();
       await seedAppliedCar(database, mileageKm: 70000);
-      await seedDeveloperDiagnostics(database);
+      await seedDrivingModeDiagnostics(database);
       await testRepository(
         database,
       ).setPreferenceValue(LunioPreferences.obdOdometerAutoSyncKey, 'true');
@@ -1294,7 +1334,7 @@ void main() {
       addTearDown(database.close);
       final rig = DiagnosticsRig();
       await seedAppliedCar(database, mileageKm: 10000);
-      await seedDeveloperDiagnostics(database);
+      await seedDrivingModeDiagnostics(database);
       await testRepository(
         database,
       ).setPreferenceValue(LunioPreferences.obdOdometerAutoSyncKey, 'true');
@@ -1313,7 +1353,7 @@ void main() {
       final database = AppDatabase.inMemory();
       addTearDown(database.close);
       final rig = DiagnosticsRig();
-      await seedDeveloperDiagnostics(database);
+      await seedDrivingModeDiagnostics(database);
       await pumpApp(tester, database: database, extraOverrides: rig.overrides);
 
       // 入口已不在诊断页（ADR 0029）：我的页车辆卡「检测点」按钮直接
@@ -1389,7 +1429,7 @@ void main() {
       addTearDown(database.close);
       final rig = DiagnosticsRig();
       await seedAppliedCar(database, tankCapacity: 40.487);
-      await seedDeveloperDiagnostics(database);
+      await seedDrivingModeDiagnostics(database);
       await testRepository(
         database,
       ).setPreferenceValue(LunioPreferences.obdOdometerAutoSyncKey, 'true');
@@ -1412,7 +1452,7 @@ void main() {
       addTearDown(database.close);
       final rig = DiagnosticsRig();
       await seedAppliedCar(database, tankCapacity: 40.487);
-      await seedDeveloperDiagnostics(database);
+      await seedDrivingModeDiagnostics(database);
       await pumpApp(tester, database: database, extraOverrides: rig.overrides);
       await openDiagnosticsPage(tester);
       await rig.advanceUntil(tester, find.text('已连接'));
@@ -1434,7 +1474,7 @@ void main() {
       addTearDown(database.close);
       final rig = DiagnosticsRig();
       rig.mock.responses['0100'] = rigResp('NO DATA\r\r>');
-      await seedDeveloperDiagnostics(database);
+      await seedDrivingModeDiagnostics(database);
       final diagnostics = testRepository(database).diagnosticsRepository;
       final carId = await appliedCarId(database);
       await diagnostics.ensureBuiltInProbes();

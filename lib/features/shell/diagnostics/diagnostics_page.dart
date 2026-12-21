@@ -1,5 +1,6 @@
-// 车辆诊断页（/diagnostics）：开发者模式工具页，经 BLE OBD 适配器
-// 读取车辆实时数据（GLOSSARY「车辆诊断」「诊断连接编排」词条，ADR 0020）。
+// 车辆诊断页（/diagnostics 与 /diagnostics-tab）：用车模式下的诊断入口，
+// 经 BLE OBD 适配器读取车辆实时数据（GLOSSARY「车辆诊断」「诊断连接编排」
+// 词条，ADR 0020；入口与使用模式规则见 ADR 0033）。
 //
 // 页面只做三件事：数据门禁（当前应用车辆 + 每车检测点清单）、渲染
 // controller 状态、把用户动作转发给 controller。连接编排（相位机、尝试
@@ -47,10 +48,10 @@ import 'obd_session_log_sheet.dart';
 
 /// 车辆诊断页主组件。同一页面有两种壳：
 /// - pushed 子页 `/diagnostics`：默认形态，LunioTopBar 带返回键、无底部
-///   导航（「我的」页「进入诊断页」与提醒页信息卡入口，未连接也能进）；
-/// - 底部诊断 tab（`/diagnostics-tab` → AppShell selectedIndex=4，2026-
-///   12-20 拍板）：`showBack: false`，外层 AppShell 提供底部导航，进入
-///   时同样触发一次立即刷新。
+///   导航（提醒页油量水温信息卡入口，用车模式全连接时显示，ADR 0027）；
+/// - 底部诊断 tab（`/diagnostics-tab` → AppShell selectedIndex=4，ADR
+///   0033）：用车模式常驻底部导航，`showBack: false`，外层 AppShell 提供
+///   底部导航，进入时同样触发一次立即刷新。
 class DiagnosticsPage extends ConsumerStatefulWidget {
   const DiagnosticsPage({super.key, this.showBack = true});
 

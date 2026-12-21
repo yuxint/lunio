@@ -38,6 +38,7 @@ import 'package:lunio/domain/entities/fuel_record.dart';
 import 'package:lunio/domain/entities/parking_countdown.dart';
 import 'package:lunio/domain/entities/fuel_price.dart';
 import 'package:lunio/domain/entities/sync_metadata.dart';
+import 'package:lunio/domain/entities/usage_mode.dart';
 import 'package:lunio/features/shell/fuel/fuel_prices.dart';
 import 'package:lunio/features/shell/shared/formatters.dart' show maintenanceItemFromDefault;
 import 'package:lunio/features/shell/shared/modal_feedback.dart'
@@ -291,6 +292,9 @@ class TestRepositories {
   /// 转发偏好门面：写当前应用车辆 id（null 清空；只写偏好，不失效 provider）。
   Future<void> setAppliedCarId(int? carId) =>
       preferences.setAppliedCarId(carId);
+
+  /// 转发偏好门面：读使用模式（含旧 diagnosticsEnabled 键一次性回退）。
+  Future<UsageMode> getUsageMode() => preferences.getUsageMode();
 
   /// 转发偏好门面：读停车倒计时偏好（JSON 解码，未设置返回 null）。
   Future<ParkingCountdown?> getParkingCountdown() =>

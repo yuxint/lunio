@@ -12,6 +12,7 @@ import 'package:flutter/material.dart';
 import '../../../core/theme/lunio_tokens.dart';
 import '../../../core/widgets/lunio_components.dart';
 import '../../../domain/entities/notification_settings.dart';
+import '../../../domain/entities/usage_mode.dart';
 
 /// 通知设置行的副标题（参数未用，固定文案，R30）。
 String notificationSettingsSubtitle(LunioNotificationSettings settings) {
@@ -154,6 +155,50 @@ class ThemeModeSettingRow extends StatelessWidget {
             },
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// 使用模式二段选择（保养模式/用车模式）→ onChanged → 写偏好 →
+/// usageModeProvider 刷新 → 底部导航与诊断入口生效。容器与
+/// [ThemeModeSettingRow] 同款（设置页「通用」分区第一行，ADR 0033）。
+class UsageModeSettingRow extends StatelessWidget {
+  const UsageModeSettingRow({required this.mode, required this.onChanged});
+
+  final UsageMode mode;
+  final ValueChanged<UsageMode> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<LunioTokens>()!;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: tokens.surface,
+          borderRadius: BorderRadius.circular(tokens.radiusLarge),
+          border: Border.all(color: tokens.line),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('使用模式', style: Theme.of(context).textTheme.titleSmall),
+            const SizedBox(height: 10),
+            LunioSegmentedControl(
+              values: [for (final value in UsageMode.values) value.label],
+              selectedIndex: mode.index,
+              onSelected: (index) {
+                final nextMode = UsageMode.values[index];
+                if (nextMode == mode) {
+                  return;
+                }
+                onChanged(nextMode);
+              },
+            ),
+          ],
+        ),
       ),
     );
   }

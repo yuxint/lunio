@@ -1,11 +1,12 @@
 // 我的页（/me）：个人中心。
 //
-// 结构：我的车辆（车辆列表 + 添加入口）/ 数据与工具（设置入口行、
-// 备份、恢复、清空数据、进入诊断页[诊断开关开才显示]、手动日期[开发
-// 者模式专属]）/ 版本 footer。2026-11-16 拍板（ADR 0028）：通知提醒与
-// 主题模式、加油预测与车辆诊断开关迁往二级「设置」页
-// （settings_page.dart），加油预测与车辆诊断不再挂开发者门控；费用
-// 统计行删除（记录页头部汇总行是既有入口）。
+// 结构：我的车辆（车辆列表 + 添加入口 + 车辆卡「检测点」管理入口）/ 数据
+// 与工具（设置入口行、备份、恢复、清空数据、手动日期[开发者模式专属]）/
+// 版本 footer。2026-11-16 拍板（ADR 0028）：通知提醒、主题模式与功能
+// 开关迁往二级「设置」页（settings_page.dart）；费用统计行删除（记录页
+// 头部汇总行是既有入口）。ADR 0033 起「车辆诊断」开关改为设置页的
+// 「使用模式」，「进入诊断页」入口行删除（诊断统一走用车模式底部诊断
+// tab；检测点管理按钮保留在车辆卡上）。
 // 各行的逻辑分流：静态行在 settings_data.dart，通知/手动日期 sheet 在
 // settings_notifications.dart / settings_manual_date.dart；备份导出/
 // 恢复/清空的编排走动作层"备份与数据重置"分节（ADR 0007，2026-09-25
@@ -57,9 +58,6 @@ class ProfilePreviewPageState extends ConsumerState<ProfilePreviewPage> {
 
   Widget _buildContent(BuildContext context, List<Car> cars) {
     final developerMode = ref.watch(developerModeProvider);
-    final diagnosticsEnabled = ref
-        .watch(diagnosticsEnabledProvider)
-        .maybeWhen(data: (value) => value, orElse: () => false);
     final manualDate = ref.watch(manualDatePreferenceProvider);
     final today = ref
         .watch(effectiveTodayProvider)
@@ -105,7 +103,7 @@ class ProfilePreviewPageState extends ConsumerState<ProfilePreviewPage> {
           children: [
             ProfileSettingRow(
               title: '设置',
-              subtitle: '通知提醒、主题模式、功能开关',
+              subtitle: '使用模式、通知提醒、主题模式、功能开关',
               trailingLabel: '查看',
               onTap: () => context.push('/settings'),
             ),
@@ -127,15 +125,6 @@ class ProfilePreviewPageState extends ConsumerState<ProfilePreviewPage> {
               trailingLabel: '清空',
               onTap: () => _clearAllData(context),
             ),
-            // 车辆诊断转正（ADR 0028）：入口行移出开发者区块，诊断开关
-            // 开即显示在清空数据下方。
-            if (diagnosticsEnabled)
-              ProfileSettingRow(
-                title: '进入诊断页',
-                subtitle: '连接适配器、读取油量水温',
-                trailingLabel: '进入',
-                onTap: () => context.push('/diagnostics'),
-              ),
             if (developerMode.maybeWhen(
               data: (value) => value,
               orElse: () => false,
@@ -164,6 +153,7 @@ class ProfilePreviewPageState extends ConsumerState<ProfilePreviewPage> {
       ],
     );
   }
+
   /// 版本号连点 5 次 → 切换开发者模式：
   /// 开 → 写 developerModeEnabled=true（"手动日期"设置行出现）；
   /// 关 → 同时清 manualDateEnabled / manualDate（回到系统日期）。
@@ -260,4 +250,3 @@ class ProfilePreviewPageState extends ConsumerState<ProfilePreviewPage> {
     }
   }
 }
-

@@ -16,6 +16,7 @@ import 'package:lunio/domain/entities/maintenance_item.dart';
 import 'package:lunio/domain/entities/maintenance_record.dart';
 import 'package:lunio/domain/entities/notification_settings.dart';
 import 'package:lunio/domain/entities/sync_metadata.dart';
+import 'package:lunio/domain/entities/usage_mode.dart';
 import '../helpers/builders.dart';
 import '../helpers/diagnostics_fixture.dart';
 import '../helpers/widget_app.dart';
@@ -27,6 +28,14 @@ Future<void> openSettingsPage(WidgetTester tester) async {
   await tester.tap(find.text('查看'));
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 400));
+}
+
+/// 从 pushed 设置页返回我的页（真实返回键，三拍走完转场与路由移除帧）。
+Future<void> leaveSettingsPage(WidgetTester tester) async {
+  await tester.tap(find.byTooltip('返回'));
+  await tester.pump(const Duration(milliseconds: 300));
+  await tester.pump(const Duration(milliseconds: 300));
+  await tester.pump(const Duration(milliseconds: 300));
 }
 
 void main() {
@@ -521,24 +530,31 @@ void main() {
     );
   });
 
-  testWidgets('settings page shows feature switches without developer mode', (
-    tester,
-  ) async {
-    await pumpApp(tester);
-    await createDefaultCar(tester);
+  testWidgets(
+    'settings page shows usage mode and only fuel switch without developer mode',
+    (tester) async {
+      await pumpApp(tester);
+      await createDefaultCar(tester);
 
-    // 加油预测与车辆诊断已转正（ADR 0028）：不经开发者模式，设置页
-    // 「功能开关」分区直接可见。
-    await openSettingsPage(tester);
-    expect(find.text('功能开关'), findsOneWidget);
-    expect(find.text('加油预测'), findsOneWidget);
-    expect(find.text('车辆诊断'), findsOneWidget);
-    expect(find.byType(Switch), findsNWidgets(2));
-    // 开关默认关：我的页入口行隐藏。
-    expect(find.text('进入诊断页'), findsNothing);
-  });
+      // 使用模式替代车辆诊断开关（ADR 0033）：设置页「通用」第一行是
+      // 保养模式/用车模式两段；「功能开关」只留加油预测，且不经开发者
+      // 模式即可见。
+      await openSettingsPage(tester);
+      expect(find.text('通用'), findsOneWidget);
+      expect(find.text('使用模式'), findsOneWidget);
+      expect(find.text('保养模式'), findsOneWidget);
+      expect(find.text('用车模式'), findsOneWidget);
+      expect(find.text('功能开关'), findsOneWidget);
+      expect(find.text('加油预测'), findsOneWidget);
+      expect(find.text('车辆诊断'), findsNothing);
+      expect(find.byType(Switch), findsOneWidget);
+      // 返回我的页：「进入诊断页」入口已随 ADR 0033 永久删除。
+      await leaveSettingsPage(tester);
+      expect(find.text('进入诊断页'), findsNothing);
+    },
+  );
 
-  testWidgets('settings diagnostics switch toggles entry row and persists', (
+  testWidgets('settings usage mode switches bottom tabs and persists', (
     tester,
   ) async {
     final database = AppDatabase.inMemory();
@@ -546,135 +562,156 @@ void main() {
     final repository = testRepository(database);
     await repository.ensureBootstrapData();
     await pumpApp(tester, database: database);
+
+    // 默认保养模式：底部只有记录，没有诊断。
+    expect(find.text('记录'), findsOneWidget);
+    expect(find.text('诊断'), findsNothing);
+
     await openSettingsPage(tester);
 
-    // 打开：偏好落库 'true'；返回我的页，入口行实时出现。
-    await tester.tap(find.byType(Switch).last);
+    // 切到用车模式：新偏好落库 'driving'，不再写旧诊断开关 key。
+    await tester.tap(find.text('用车模式'));
     await tester.pumpAndSettle();
+    expect(await repository.getUsageMode(), UsageMode.driving);
     expect(
-      await testRepository(database).getPreferenceValue('diagnosticsEnabled'),
-      'true',
+      await repository.getPreferenceValue(LunioPreferences.usageModeKey),
+      'driving',
     );
-    // 设置页是 pushed 子页（无底部导航）：返回键回我的页验入口行。
-    await tester.tap(find.byTooltip('返回'));
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('进入诊断页'), findsOneWidget);
+    expect(
+      await repository.getPreferenceValue('diagnosticsEnabled'),
+      isNull,
+      reason: '新写入只走 usageMode key',
+    );
 
-    // 再开设置页关闭：偏好落库 'false'，我的页入口行消失。
+    // 返回我的页：用车模式底部显示「诊断」而非「记录」，无「进入诊断页」行。
+    await leaveSettingsPage(tester);
+    expect(find.text('诊断'), findsOneWidget);
+    expect(find.text('记录'), findsNothing);
+    expect(find.text('进入诊断页'), findsNothing);
+
+    // 再进设置切回保养模式：偏好落库 'maintenance'，底部恢复记录。
     await openSettingsPage(tester);
-    await tester.tap(find.byType(Switch).last);
+    await tester.tap(find.text('保养模式'));
     await tester.pumpAndSettle();
+    expect(await repository.getUsageMode(), UsageMode.maintenance);
     expect(
-      await testRepository(database).getPreferenceValue('diagnosticsEnabled'),
-      'false',
+      await repository.getPreferenceValue(LunioPreferences.usageModeKey),
+      'maintenance',
     );
-    await tester.tap(find.byTooltip('返回'));
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.pump(const Duration(milliseconds: 300));
+    await leaveSettingsPage(tester);
+    expect(find.text('记录'), findsOneWidget);
+    expect(find.text('诊断'), findsNothing);
     expect(find.text('进入诊断页'), findsNothing);
   });
 
-  testWidgets('profile diagnostics entry pushes real page', (tester) async {
-    final database = AppDatabase.inMemory();
-    addTearDown(database.close);
-    final repository = testRepository(database);
-    // 诊断页每车一套检测点（ADR 0021 修订节）：先播种应用车辆，bootstrap
-    // 才有宿主可灌内置三条。
-    final carId = await repository.insertCarForTest(defaultCar());
-    await repository.setAppliedCarId(carId);
-    await repository.ensureBootstrapData();
-    // ADR 0028：诊断开关直写偏好（开关行在设置页，入口行随开关显隐）。
-    await repository.setPreferenceValue('diagnosticsEnabled', 'true');
-    // 票 07：无记忆进诊断页会自动开扫描 sheet（挡住返回键路径），种设
-    // 备记忆让页面走直连，本用例只验导航。
-    await repository.setPreferenceValue('lastObdDeviceId', 'dev-1');
-    final rig = DiagnosticsRig();
-    await pumpApp(tester, database: database, extraOverrides: rig.overrides);
-    await gotoTab(tester, '我的');
+  testWidgets(
+    'driving mode diagnostics tab opens real page without back key or profile entry',
+    (tester) async {
+      final database = AppDatabase.inMemory();
+      addTearDown(database.close);
+      final repository = testRepository(database);
+      // 诊断页每车一套检测点（ADR 0021 修订节）：先播种应用车辆，bootstrap
+      // 才有宿主可灌内置三条。
+      final carId = await repository.insertCarForTest(defaultCar());
+      await repository.setAppliedCarId(carId);
+      await repository.ensureBootstrapData();
+      // ADR 0033：使用模式=用车；无记忆进诊断页会自动开扫描 sheet，种设备
+      // 记忆让页面走直连，本用例只验导航与页面形态。
+      await repository.setPreferenceValue(
+        LunioPreferences.usageModeKey,
+        'driving',
+      );
+      await repository.setPreferenceValue('lastObdDeviceId', 'dev-1');
+      final rig = DiagnosticsRig();
+      await pumpApp(tester, database: database, extraOverrides: rig.overrides);
+      expect(find.text('诊断'), findsOneWidget);
+      expect(find.text('记录'), findsNothing);
 
-    // 点「进入诊断页」行尾按钮进诊断页。
-    await tester.tap(find.text('进入'));
-    // 不用 pumpAndSettle：会话轮询持续出帧 settle 不了；一拍时长泵走完
-    // push 转场（零时长泵不动动画）。
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
+      // 点底部「诊断」tab 进带壳诊断页。
+      await tester.tap(find.text('诊断'));
+      // 不用 pumpAndSettle：会话轮询持续出帧 settle 不了；一拍时长泵走完
+      // 首帧连接启动（tab 本身无转场）。
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
 
-    // 真页面在栈顶：三区渲染（状态条 + 信息卡 + 调试终端）。页面本
-    // 体用"CVT 油温"卡标题钉住（唯一；下层我的页无同名行）。
-    expect(find.text('车辆诊断'), findsOneWidget);
-    expect(find.text('CVT 油温'), findsOneWidget);
-    expect(find.text('油量'), findsOneWidget);
-    expect(find.text('水温'), findsOneWidget);
-    expect(find.text('电压'), findsOneWidget);
+      // 诊 tab 内三区渲染（状态条 + 信息卡 + 调试终端），不带返回键。
+      expect(find.text('车辆诊断'), findsOneWidget);
+      expect(find.text('CVT 油温'), findsOneWidget);
+      expect(find.text('油量'), findsOneWidget);
+      expect(find.text('水温'), findsOneWidget);
+      expect(find.text('电压'), findsOneWidget);
+      expect(find.byTooltip('返回'), findsNothing);
 
-    // 返回键（LunioTopBar leading 位）能回到我的页，路由稳定。
-    await tester.tap(find.byTooltip('返回'));
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.pump(const Duration(milliseconds: 300));
-    // 「检测点」现在是我的页车辆卡常驻按钮（ADR 0029）：退栈后回到
-    // 我的页恰好一个；诊断页已不在栈上。
-    expect(find.text('检测点'), findsOneWidget);
-    expect(find.text('进入诊断页'), findsOneWidget);
-  });
+      // 切回我的页：车辆卡「检测点」常驻；「进入诊断页」行已删除。
+      await tester.tap(find.text('我的'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('检测点'), findsOneWidget);
+      expect(find.text('进入诊断页'), findsNothing);
+    },
+  );
 
-  testWidgets('developer mode off keeps promoted feature prefs (ADR 0028)', (
-    tester,
-  ) async {
-    // 种子：开发者模式 + 转正三项偏好都先开（经仓库直写偏好，fuel_test
-    // 同款播种法），开发者区块应出现手动日期行、我的页应出现入口行。
-    final database = AppDatabase.inMemory();
-    addTearDown(database.close);
-    final repository = testRepository(database);
-    await repository.ensureBootstrapData();
-    await repository.setPreferenceValue('developerModeEnabled', 'true');
-    await repository.setPreferenceValue('diagnosticsEnabled', 'true');
-    await repository.setPreferenceValue('fuelPredictionEnabled', 'true');
-    await repository.setPreferenceValue(
-      LunioPreferences.obdOdometerAutoSyncKey,
-      'true',
-    );
-    await pumpApp(tester, database: database);
-    await gotoTab(tester, '我的');
-    expect(find.text('进入诊断页'), findsOneWidget);
+  testWidgets(
+    'developer mode off keeps usage mode and feature prefs (ADR 0033)',
+    (tester) async {
+      // 种子：开发者模式 + 用车模式 + 转正偏好都先开（经仓库直写偏好）。
+      final database = AppDatabase.inMemory();
+      addTearDown(database.close);
+      final repository = testRepository(database);
+      await repository.ensureBootstrapData();
+      await repository.setPreferenceValue('developerModeEnabled', 'true');
+      await repository.setPreferenceValue(
+        LunioPreferences.usageModeKey,
+        'driving',
+      );
+      await repository.setPreferenceValue('fuelPredictionEnabled', 'true');
+      await repository.setPreferenceValue(
+        LunioPreferences.obdOdometerAutoSyncKey,
+        'true',
+      );
+      await pumpApp(tester, database: database);
+      await gotoTab(tester, '我的');
+      expect(find.text('诊断'), findsOneWidget);
+      expect(find.text('记录'), findsNothing);
+      expect(find.text('进入诊断页'), findsNothing);
 
-    // 连点版本号 5 次关闭开发者模式：ADR 0028 拍板连带只清手动日期，
-    // 转正三项（加油预测/车辆诊断/ECU 里程自动同步）不再受牵连。
-    await tester.ensureVisible(find.text('版本 1.0.0 · 开发者模式'));
-    await tester.pumpAndSettle();
-    for (var index = 0; index < 5; index++) {
-      await tester.tap(find.text('版本 1.0.0 · 开发者模式'));
+      // 连点版本号 5 次关闭开发者模式：ADR 0028 拍板连带只清手动日期，
+      // 转正项（使用模式/加油预测/ECU 里程自动同步）不受牵连。
+      await tester.ensureVisible(find.text('版本 1.0.0 · 开发者模式'));
       await tester.pumpAndSettle();
-    }
+      for (var index = 0; index < 5; index++) {
+        await tester.tap(find.text('版本 1.0.0 · 开发者模式'));
+        await tester.pumpAndSettle();
+      }
 
-    // 手动日期仍被清（开发者区块专属，ADR 0028 保留这一层）。
-    expect(
-      await testRepository(database).getPreferenceValue('manualDateEnabled'),
-      'false',
-    );
-    // 转正三项不受牵连。
-    expect(
-      await testRepository(database).getPreferenceValue('diagnosticsEnabled'),
-      'true',
-    );
-    expect(
-      await testRepository(
-        database,
-      ).getPreferenceValue('fuelPredictionEnabled'),
-      'true',
-    );
-    expect(
-      await testRepository(
-        database,
-      ).getPreferenceValue(LunioPreferences.obdOdometerAutoSyncKey),
-      'true',
-    );
-    // 诊断开关还开着 → 入口行保持。
-    expect(find.text('进入诊断页'), findsOneWidget);
-  });
+      // 手动日期仍被清（开发者区块专属，ADR 0028 保留这一层）。
+      expect(
+        await testRepository(database).getPreferenceValue('manualDateEnabled'),
+        'false',
+      );
+      // 转正项不受牵连。
+      expect(await testRepository(database).getUsageMode(), UsageMode.driving);
+      expect(
+        await testRepository(
+          database,
+        ).getPreferenceValue('fuelPredictionEnabled'),
+        'true',
+      );
+      expect(
+        await testRepository(
+          database,
+        ).getPreferenceValue(LunioPreferences.obdOdometerAutoSyncKey),
+        'true',
+      );
+      expect(
+        await testRepository(database).getPreferenceValue('diagnosticsEnabled'),
+        isNull,
+      );
+      // 用车模式保持 → 底部诊断 tab 仍在，记录不出现。
+      expect(find.text('诊断'), findsOneWidget);
+      expect(find.text('记录'), findsNothing);
+    },
+  );
   testWidgets('profile can save maintenance notification settings', (
     tester,
   ) async {

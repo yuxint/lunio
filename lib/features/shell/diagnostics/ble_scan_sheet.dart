@@ -70,9 +70,13 @@ BleScanSheetHandle showBleScanSheet(
   // true：点遮罩/下滑关闭 = 取消）。
   showLunioModalSheet<void>(
     context: context,
-    builder: (_) => PrototypeSheetFrame(
+    // 键盘高度读 sheet 自己的 context（与各编辑表单同款，ADR 0016）：
+    // 用车模式把诊断页换成底部常驻 tab 后，切 tab 会先销毁页面，而扫描
+    // sheet 的退出动画仍在路由里重建；此时外层页面 context 已失活，读它
+    // 的 MediaQuery 会抛 deactivated widget's ancestor（ADR 0033）。
+    builder: (sheetContext) => PrototypeSheetFrame(
       title: '选择适配器',
-      bottomInset: MediaQuery.of(context).viewInsets.bottom,
+      bottomInset: MediaQuery.of(sheetContext).viewInsets.bottom,
       child: _BleScanSheet(handle: handle, controller: controller),
     ),
   ).whenComplete(() {

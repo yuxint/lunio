@@ -1,4 +1,4 @@
-// 主壳层：三个 tab（提醒/记录/我的）共用的页面骨架。
+// 主壳层：按使用模式切换底部 tab 的页面骨架（ADR 0033）。
 //
 // 职责（≈ 主页面 Controller + 布局）：
 //  1. 挂载当前 tab 页面 + 自绘悬浮底部导航栏（go_router 路由切换）；
@@ -20,7 +20,7 @@ import '../../app/providers.dart';
 import '../../core/platform/local_plugins.dart';
 import '../../core/platform/native_system_ui.dart';
 import '../../core/theme/lunio_tokens.dart';
-import 'diagnostics/diagnostics_connection_controller.dart';
+import '../../domain/entities/usage_mode.dart';
 import 'diagnostics/diagnostics_page.dart';
 import 'diagnostics/obd_runtime.dart';
 import 'fuel/fuel_page.dart';
@@ -33,11 +33,18 @@ import 'reminders/widget_snapshot_controller.dart';
 import 'shared/shell_shared.dart';
 
 /// 主壳层组件。selectedIndex 是"固定 tab 位"：
-/// 0=提醒 1=记录 2=加油 3=我的 4=诊断（2026-12-20 拍板：诊断开关打开
-/// 且 OBD 全连接/半连接时，诊断原位替换底部「记录」tab；断开、关闭
-/// 开关或重启后恢复「记录」，在诊断 tab 上失活时兜底回提醒页）。
-/// 加油位只有在"加油预测"开关打开时才出现在底部导航（路由常驻，关闭
-/// 时本组件负责兜底重定向）。
+/// 0=提醒 1=记录 2=加油 3=我的 4=诊断。
+///
+/// 底部导航按[UsageMode]（ADR 0033）组装：
+///  - 保养模式（默认）：提醒 / 记录 / [加油] / 我的；不显示诊断与本地插件。
+///  - 用车模式：提醒 / [本地插件，按清单顺序] / 诊断 / [加油] / 我的；
+///    「诊断」常驻，不再由 OBD 连接相位决定显隐。
+/// 加油位仍只在"加油预测"开关打开时出现（两种模式一致）。
+///
+/// 路由常驻、由本组件兜底重定向：/fuel 在加油开关关闭时回 /me；/records
+/// 在用车模式（记录 tab 不在）与 /diagnostics-tab 在保养模式（诊断 tab
+/// 不在）回 /reminders。初始使用模式未读到前按保养模式布局，避免诊断页
+/// 被提前实例化触发连接。
 class AppShell extends ConsumerStatefulWidget {
   const AppShell({super.key, required this.selectedIndex});
 
@@ -130,10 +137,13 @@ class _AppShellState extends ConsumerState<AppShell>
     if (fuelEnabled == true) {
       ref.watch(fuelPriceControllerProvider);
     }
-    final diagnosticsEnabled = ref
-        .watch(diagnosticsEnabledProvider)
-        .maybeWhen<bool?>(data: (value) => value, orElse: () => null);
-    final connection = ref.read(obdConnectionControllerProvider);
+    // 使用模式：maybeWhen 默认 skipLoadingOnRefresh，偏好纪元刷新时沿用
+    // 上一次有效值，诊断 tab/插件不会闪断；首次加载完成前为 null（按
+    // 保养模式布局）。设备诊断能力只在用车模式开启。
+    final usageMode = ref
+        .watch(usageModeProvider)
+        .maybeWhen<UsageMode?>(data: (value) => value, orElse: () => null);
+    final drivingMode = usageMode?.diagnosticsEnabled == true;
     final pages = [
       const ReminderPreviewPage(),
       const RecordsPreviewPage(),
@@ -147,142 +157,139 @@ class _AppShellState extends ConsumerState<AppShell>
           data: (plugins) => plugins,
           orElse: () => const <LocalPlugin>[],
         );
+    final plugins = drivingMode ? localPlugins : const <LocalPlugin>[];
 
-    // 连接相位变化驱动诊断 tab 显隐与失活兜底；只重建导航/当前页。
-    return ListenableBuilder(
-      listenable: connection,
-      builder: (context, _) {
-        final phase = connection.state.phase;
-        final diagnosticsTabVisible =
-            diagnosticsEnabled == true &&
-            (phase == DiagnosticsConnectionPhase.connected ||
-                phase == DiagnosticsConnectionPhase.halfConnected);
-        // 兜底 1：加油 tab 只在开关打开时存在；关闭后若仍停在 /fuel
-        // （如冷启动恢复了旧路由），渲染提醒页并跳回 /me。
-        final selectedIndex = widget.selectedIndex;
-        final onDisabledFuel = selectedIndex == 2 && fuelEnabled == false;
-        // 兜底 2（2026-12-20）：诊断 tab 只在诊断开关开且全/半连接时存
-        // 在。在诊断 tab 上断开/链路掉线/关闭诊断开关后，原位恢复「记
-        // 录」并跳回提醒页（不留在已失效的诊断入口）。
-        final onInactiveDiagnostics =
-            selectedIndex == 4 && !diagnosticsTabVisible;
-        final effectiveIndex = onDisabledFuel || onInactiveDiagnostics
-            ? 0
-            : selectedIndex;
-        if (onDisabledFuel) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted && context.mounted) {
-              context.go('/me');
-            }
-          });
-        } else if (onInactiveDiagnostics) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted && context.mounted) {
-              context.go('/reminders');
-            }
-          });
+    final selectedIndex = widget.selectedIndex;
+    // 兜底 1：加油 tab 只在开关打开时存在；关闭后若仍停在 /fuel（如冷启动
+    // 恢复了旧路由），渲染提醒页并跳回 /me。
+    final onDisabledFuel = selectedIndex == 2 && fuelEnabled == false;
+    // 兜底 2（ADR 0033）：/records 只在保养模式存在（用车模式让位给诊断）。
+    final onRecordsInDrivingMode =
+        selectedIndex == 1 && usageMode == UsageMode.driving;
+    // 兜底 3：/diagnostics-tab 只在用车模式存在；保养模式回提醒页。
+    final onDiagnosticsOutsideDrivingMode =
+        selectedIndex == 4 && usageMode == UsageMode.maintenance;
+    // 使用模式首次加载完成前，若命中的是诊断路由，先渲染提醒页；等模式
+    // 就绪后再决定展示诊断还是重定向——避免保养模式下短暂启动 OBD。
+    final holdingDiagnosticsRoute = selectedIndex == 4 && usageMode == null;
+    final redirectToReminders =
+        onRecordsInDrivingMode || onDiagnosticsOutsideDrivingMode;
+    final effectiveIndex =
+        onDisabledFuel || redirectToReminders || holdingDiagnosticsRoute
+        ? 0
+        : selectedIndex;
+    if (onDisabledFuel) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && context.mounted) {
+          context.go('/me');
         }
-        return Scaffold(
-          backgroundColor: tokens.background,
-          body: SafeArea(child: pages[effectiveIndex]),
-          bottomNavigationBar: Padding(
-            padding: EdgeInsets.fromLTRB(
-              14,
-              0,
-              14,
-              12 + _androidThreeButtonNavigationInset,
-            ),
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: tokens.surface.withValues(alpha: 0.88),
-                borderRadius: BorderRadius.circular(tokens.radiusXl),
-                border: Border.all(color: tokens.line.withValues(alpha: 0.9)),
-                boxShadow: [
-                  BoxShadow(
-                    color: tokens.ink.withValues(alpha: 0.16),
-                    blurRadius: 46,
-                    offset: const Offset(0, 16),
+      });
+    } else if (redirectToReminders) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && context.mounted) {
+          context.go('/reminders');
+        }
+      });
+    }
+    return Scaffold(
+      backgroundColor: tokens.background,
+      body: SafeArea(child: pages[effectiveIndex]),
+      bottomNavigationBar: Padding(
+        padding: EdgeInsets.fromLTRB(
+          14,
+          0,
+          14,
+          12 + _androidThreeButtonNavigationInset,
+        ),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: tokens.surface.withValues(alpha: 0.88),
+            borderRadius: BorderRadius.circular(tokens.radiusXl),
+            border: Border.all(color: tokens.line.withValues(alpha: 0.9)),
+            boxShadow: [
+              BoxShadow(
+                color: tokens.ink.withValues(alpha: 0.16),
+                blurRadius: 46,
+                offset: const Offset(0, 16),
+              ),
+            ],
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(8),
+            child: Row(
+              children: [
+                _BottomNavItem(
+                  icon: Icons.home_repair_service_outlined,
+                  selectedIcon: Icons.home_repair_service,
+                  label: '提醒',
+                  selected: effectiveIndex == 0,
+                  onTap: () {
+                    dismissTransientUi(context);
+                    context.go('/reminders');
+                  },
+                ),
+                const SizedBox(width: 6),
+                for (final plugin in plugins) ...[
+                  _BottomNavItem(
+                    icon: Icons.extension_outlined,
+                    selectedIcon: Icons.extension,
+                    label: plugin.title,
+                    selected: false,
+                    onTap: () => _openLocalPlugin(context, plugin),
+                  ),
+                  const SizedBox(width: 6),
+                ],
+                if (drivingMode)
+                  _BottomNavItem(
+                    icon: Icons.monitor_heart_outlined,
+                    selectedIcon: Icons.monitor_heart,
+                    label: '诊断',
+                    selected: effectiveIndex == 4,
+                    onTap: () {
+                      dismissTransientUi(context);
+                      context.go('/diagnostics-tab');
+                    },
+                  )
+                else
+                  _BottomNavItem(
+                    icon: Icons.format_list_bulleted_outlined,
+                    selectedIcon: Icons.format_list_bulleted,
+                    label: '记录',
+                    selected: effectiveIndex == 1,
+                    onTap: () {
+                      dismissTransientUi(context);
+                      context.go('/records');
+                    },
+                  ),
+                if (fuelEnabled == true) ...[
+                  const SizedBox(width: 6),
+                  _BottomNavItem(
+                    icon: Icons.local_gas_station_outlined,
+                    selectedIcon: Icons.local_gas_station,
+                    label: '加油',
+                    selected: effectiveIndex == 2,
+                    onTap: () {
+                      dismissTransientUi(context);
+                      context.go('/fuel');
+                    },
                   ),
                 ],
-              ),
-              child: Padding(
-                padding: const EdgeInsets.all(8),
-                child: Row(
-                  children: [
-                    _BottomNavItem(
-                      icon: Icons.home_repair_service_outlined,
-                      selectedIcon: Icons.home_repair_service,
-                      label: '提醒',
-                      selected: effectiveIndex == 0,
-                      onTap: () {
-                        dismissTransientUi(context);
-                        context.go('/reminders');
-                      },
-                    ),
-                    const SizedBox(width: 6),
-                    if (diagnosticsTabVisible)
-                      _BottomNavItem(
-                        icon: Icons.monitor_heart_outlined,
-                        selectedIcon: Icons.monitor_heart,
-                        label: '诊断',
-                        selected: effectiveIndex == 4,
-                        onTap: () {
-                          dismissTransientUi(context);
-                          context.go('/diagnostics-tab');
-                        },
-                      )
-                    else
-                      _BottomNavItem(
-                        icon: Icons.format_list_bulleted_outlined,
-                        selectedIcon: Icons.format_list_bulleted,
-                        label: '记录',
-                        selected: effectiveIndex == 1,
-                        onTap: () {
-                          dismissTransientUi(context);
-                          context.go('/records');
-                        },
-                      ),
-                    if (fuelEnabled == true) ...[
-                      const SizedBox(width: 6),
-                      _BottomNavItem(
-                        icon: Icons.local_gas_station_outlined,
-                        selectedIcon: Icons.local_gas_station,
-                        label: '加油',
-                        selected: effectiveIndex == 2,
-                        onTap: () {
-                          dismissTransientUi(context);
-                          context.go('/fuel');
-                        },
-                      ),
-                    ],
-                    for (final plugin in localPlugins) ...[
-                      const SizedBox(width: 6),
-                      _BottomNavItem(
-                        icon: Icons.extension_outlined,
-                        selectedIcon: Icons.extension,
-                        label: plugin.title,
-                        selected: false,
-                        onTap: () => _openLocalPlugin(context, plugin),
-                      ),
-                    ],
-                    const SizedBox(width: 6),
-                    _BottomNavItem(
-                      icon: Icons.person_outline,
-                      selectedIcon: Icons.person,
-                      label: '我的',
-                      selected: effectiveIndex == 3,
-                      onTap: () {
-                        dismissTransientUi(context);
-                        context.go('/me');
-                      },
-                    ),
-                  ],
+                const SizedBox(width: 6),
+                _BottomNavItem(
+                  icon: Icons.person_outline,
+                  selectedIcon: Icons.person,
+                  label: '我的',
+                  selected: effectiveIndex == 3,
+                  onTap: () {
+                    dismissTransientUi(context);
+                    context.go('/me');
+                  },
                 ),
-              ),
+              ],
             ),
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 

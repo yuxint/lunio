@@ -36,6 +36,7 @@ import '../../../domain/entities/maintenance_record.dart';
 import '../../../domain/entities/notification_settings.dart';
 import '../../../domain/entities/parking_countdown.dart';
 import '../../../domain/entities/sync_metadata.dart';
+import '../../../domain/entities/usage_mode.dart';
 import '../diagnostics/obd_runtime.dart';
 import '../reminders/notification_coordinator.dart';
 import '../reminders/notification_sync_controller.dart';
@@ -102,7 +103,7 @@ Future<void> deleteCar(BuildContext context, WidgetRef ref, Car car) async {
         () => ref.read(lunioRepositoryProvider).deleteCar(car.id!),
       );
   // 删最后一辆车：检测点已随车级联删除，提醒页没有车辆可服务、不会再
-  // 推送轮询清单，App 级连接会变成无人消费的空转轮询。与关闭诊断开关、
+  // 推送轮询清单，App 级连接会变成无人消费的空转轮询。与切到保养模式、
   // 清空数据同一口径（ADR 0027：连接不留给无人消费的空转轮询）。
   final remainingCars = await ref.read(lunioRepositoryProvider).listCars();
   if (remainingCars.isEmpty) {
@@ -212,9 +213,10 @@ Future<void> saveManualDate(WidgetRef ref, LocalDate? date) async {
 }
 
 /// 开关开发者模式。2026-11-16 起加油预测、车辆诊断已转正到设置页
-/// （ADR 0028），关闭开发者模式不再连带清它们与 ECU 里程自动同步——
-/// 只清手动日期（手动日期行仍只在开发者模式里可见，ADR 0028 保留这
-/// 一层）。这条连带规则收在本函数，UI 不再各自记得写哪些 key。
+/// （ADR 0028；车辆诊断后由使用模式取代，ADR 0033），关闭开发者模式不再
+/// 连带清它们与 ECU 里程自动同步——只清手动日期（手动日期行仍只在开发
+/// 者模式里可见，ADR 0028 保留这一层）。这条连带规则收在本函数，UI 不再
+/// 各自记得写哪些 key。
 Future<void> setDeveloperModeEnabled(WidgetRef ref, bool enabled) async {
   final preferences = ref.read(lunioPreferencesProvider);
   if (enabled) {
@@ -226,14 +228,16 @@ Future<void> setDeveloperModeEnabled(WidgetRef ref, bool enabled) async {
   ref.read(preferencesEpochProvider.notifier).bump();
 }
 
-/// 开关车辆诊断（设置页"功能开关"分区，ADR 0028）：写偏好 + bump 偏好
-/// 纪元（diagnosticsEnabledProvider 随纪元重算，入口行随它显隐）。
-/// 关闭时的收尾：断开 App 级诊断连接（ADR 0027）——提醒页按钮与信息
-/// 卡随开关消失，连接不留给无人消费的空转轮询。
-Future<void> setDiagnosticsEnabled(WidgetRef ref, bool value) async {
-  await ref.read(lunioPreferencesProvider).setDiagnosticsEnabled(value);
+/// 切换使用模式（设置页"通用"分区第一行，ADR 0033）：写偏好 + bump 偏好
+/// 纪元（usageModeProvider 随纪元重算，底部导航、提醒页快速连接按钮
+/// 与路由兜底随之切换）。切到保养模式时的收尾：断开 App 级诊断连接
+/// （ADR 0027）——提醒页按钮、读数卡与诊断 tab 都随模式消失，连接不
+/// 留给无人消费的空转轮询；切到用车模式不自动连接 OBD，由用户进诊断
+/// tab 或点快速连接时再走既有连接流程。
+Future<void> setUsageMode(WidgetRef ref, UsageMode mode) async {
+  await ref.read(lunioPreferencesProvider).setUsageMode(mode);
   ref.read(preferencesEpochProvider.notifier).bump();
-  if (!value) {
+  if (!mode.diagnosticsEnabled) {
     await ref.read(obdConnectionControllerProvider).disconnectManually();
   }
 }
@@ -568,10 +572,10 @@ Future<bool> restoreBackupFromFile(BuildContext context, WidgetRef ref) async {
 /// 显式取消）→ 断开 App 级 OBD 连接 → invalidateAllAppDataProviders
 /// 全量刷新（bootstrap provider 失效后车型目录自动重灌）。
 ///
-/// 断开 OBD 的理由与 [setDiagnosticsEnabled] 关闭时同一条（ADR 0027）：
-/// 偏好表被清后 diagnosticsEnabled 回到默认关、lastObdDeviceId 也没了，
-/// 提醒页按钮/信息卡与诊断入口全部隐藏；连接若留着就变成无人消费的
-/// 空转轮询（且设备记忆已删、无法从 UI 察觉）。
+/// 断开 OBD 的理由与 [setUsageMode] 切到保养模式时同一条（ADR 0027 +
+/// ADR 0033）：偏好表被清后使用模式回到默认保养模式、lastObdDeviceId
+/// 也没了，提醒页按钮/信息卡与诊断入口全部隐藏；连接若留着就变成
+/// 无人消费的空转轮询（且设备记忆已删、无法从 UI 察觉）。
 Future<bool> clearAllData(BuildContext context, WidgetRef ref) async {
   final confirmed = await showConfirmDialog(
     context: context,
@@ -587,8 +591,8 @@ Future<bool> clearAllData(BuildContext context, WidgetRef ref) async {
   await ref
       .read(notificationCoordinatorProvider)
       .runAllDataClear(() => ref.read(backupRepositoryProvider).clearAllData());
-  // 偏好已删 = 诊断开关已回到默认关：释放 App 级连接，语义与设置页
-  // 手动关开关（setDiagnosticsEnabled(false)）一致。
+  // 偏好已删 = 使用模式已回到默认保养模式：释放 App 级连接，语义与
+  // 设置页手动切到保养模式（setUsageMode(maintenance)）一致。
   await ref.read(obdConnectionControllerProvider).disconnectManually();
   invalidateAllAppDataProviders(ref);
   return true;

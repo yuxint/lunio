@@ -30,6 +30,7 @@ import '../../core/id/snowflake_id_generator.dart';
 import '../../domain/entities/notification_settings.dart';
 import '../../domain/entities/parking_countdown.dart' as domain;
 import '../../domain/entities/fuel_price.dart' as domain;
+import '../../domain/entities/usage_mode.dart';
 import '../database/app_database.dart';
 
 class LunioPreferences {
@@ -69,9 +70,15 @@ class LunioPreferences {
   /// 数据，归偏好门面兜底，不寄存在数据源适配器上）。
   static const String defaultFuelProvince = '湖北';
 
-  /// 车辆诊断开关（'true' 才算开，默认关）。开关入口在开发者模式区块；
-  /// 关开发者模式时由动作层连带置 false。
+  /// 历史遗留的车辆诊断开关（'true' 才算开）。旧版本用它做诊断总开关；
+  /// ADR 0033 起入口改成「使用模式」，本 key 只作为 [getUsageMode] 的
+  /// 一次性回退来源，不再写入。保留常量是为了老用户升级不丢已开的诊断。
   static const diagnosticsEnabledKey = 'diagnosticsEnabled';
+
+  /// 使用模式（'maintenance' / 'driving'；见 [UsageMode]）。默认保养模式；
+  /// ADR 0033 起底部导航与诊断入口的总开关。缺 key 时回退旧
+  /// [diagnosticsEnabledKey]：旧值为 'true' 的用户升级后沿用为用车模式。
+  static const usageModeKey = 'usageMode';
 
   /// 上次连接的 OBD 适配器设备标识（BLE 设备唯一标识）。诊断页"连接"
   /// 直连它、连不上再走扫描列表（消费在连接管理票，本票只落偏好通道）。
@@ -94,8 +101,7 @@ class LunioPreferences {
       'maintenanceReminderSnoozedUntil:';
 
   /// 里程更新 snooze 截止日前缀（按车辆 id 区分）。
-  static const mileageUpdateSnoozedUntilPrefix =
-      'mileageUpdateSnoozedUntil:';
+  static const mileageUpdateSnoozedUntilPrefix = 'mileageUpdateSnoozedUntil:';
 
   /// 保养项应用内提醒当日 ack 前缀（按项目 id 区分）。
   static const maintenanceInAppReminderAcknowledgedOnPrefix =
@@ -130,10 +136,9 @@ class LunioPreferences {
     if (keys.isEmpty) {
       return const {};
     }
-    final rows =
-        await (database.select(
-          database.appPreferences,
-        )..where((pref) => pref.key.isIn(keys))).get();
+    final rows = await (database.select(
+      database.appPreferences,
+    )..where((pref) => pref.key.isIn(keys))).get();
     return {for (final row in rows) row.key: row.value};
   }
 
@@ -220,8 +225,7 @@ class LunioPreferences {
   Future<void> clearAppliedCarIdIfValue(int carId) {
     return (database.delete(database.appPreferences)..where(
           (pref) =>
-              pref.key.equals(appliedCarIdKey) &
-              pref.value.equals('$carId'),
+              pref.key.equals(appliedCarIdKey) & pref.value.equals('$carId'),
         ))
         .go();
   }
@@ -325,10 +329,7 @@ class LunioPreferences {
   /// 失效 notificationSettingsProvider 由调用方负责；被拒时回写 false
   /// 的场景见通知协调器。
   Future<void> setSystemNotificationsEnabled(bool enabled) {
-    return _writeRaw(
-      systemNotificationsEnabledKey,
-      enabled ? 'true' : 'false',
-    );
+    return _writeRaw(systemNotificationsEnabledKey, enabled ? 'true' : 'false');
   }
 
   /// 应用内提醒弹窗开关。
@@ -392,18 +393,32 @@ class LunioPreferences {
     return _writeRaw(fuelGradeKey, grade.code);
   }
 
-  // ---------------- 车辆诊断（开发者模式工具，ADR 0020）----------------
+  // ---------------- 使用模式 / 车辆诊断（ADR 0033）----------------
 
-  /// 车辆诊断开关（'true' 才算开，默认关）。
-  Future<bool> getDiagnosticsEnabled() async {
-    return await readRaw(diagnosticsEnabledKey) == 'true';
+  /// 读使用模式（默认保养模式）。
+  ///
+  /// 兼容回退：新 key 缺失（老用户升级后尚未选过模式）时读旧
+  /// [diagnosticsEnabledKey]，旧值为 'true' 视为用车模式，其余一律
+  /// 保养模式。新 key 已存在但取值无法识别时按默认保养模式处理，不
+  /// 再回看旧 key（避免损坏的新值被旧残留意外打开诊断）。
+  Future<UsageMode> getUsageMode() async {
+    final raw = await readRaw(usageModeKey);
+    if (raw != null) {
+      return UsageMode.tryParse(raw) ?? UsageMode.maintenance;
+    }
+    final legacyDiagnostics = await readRaw(diagnosticsEnabledKey);
+    return legacyDiagnostics == 'true'
+        ? UsageMode.driving
+        : UsageMode.maintenance;
   }
 
-  /// 写车辆诊断开关（'true'/'false'）。只写库，失效
-  /// diagnosticsEnabledProvider 由调用方负责。
-  Future<void> setDiagnosticsEnabled(bool enabled) {
-    return _writeRaw(diagnosticsEnabledKey, enabled ? 'true' : 'false');
+  /// 写使用模式（[UsageMode.wire]）。只写库，失效 usageModeProvider 由
+  /// 调用方（动作层 setUsageMode）负责。
+  Future<void> setUsageMode(UsageMode mode) {
+    return _writeRaw(usageModeKey, mode.wire);
   }
+
+  // ---------------- 车辆诊断（OBD）----------------
 
   /// 读上次连接的 OBD 适配器 device id（未设置返回 null）。
   Future<String?> getLastObdDeviceId() async {

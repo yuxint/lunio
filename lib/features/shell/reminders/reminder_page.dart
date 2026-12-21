@@ -5,9 +5,9 @@
 //   2. 无车 → EmptyVehicleCard（"还没有车辆"+ 新增入口）；
 //      有车 → LunioHeroCard 大渐变卡（品牌车型 + 当前里程 + 到期概览，
 //      右上角"更新里程"打开快捷改里程 sheet + 「连接OBD」快速连接胶囊
-//      按钮（ADR 0027，诊断开关开且有设备记忆才显示））；
-//   3. 已连接时英雄卡下方插油量水温信息卡（ObdReadingsCard，实时读数，
-//      点击进诊断页）；
+//      按钮（ADR 0027，使用模式为用车模式且有设备记忆才显示，ADR 0033））；
+//   3. 用车模式且已连接时英雄卡下方插油量水温信息卡（ObdReadingsCard，
+//      实时读数，点击进诊断页）；
 //   4. ReminderActionRow：新增保养记录 / 停车倒计时 两个按钮；
 //   5. 停车倒计时进行中 → ParkingCountdownCard（进度环 + 结束按钮）；
 //   6. ReminderList：平铺量规清单（ADR 0018 修订节，见 reminder_list.dart）。
@@ -29,6 +29,7 @@ import '../../../domain/entities/car.dart';
 import '../../../domain/entities/reminder.dart';
 import '../../../domain/entities/sync_metadata.dart';
 import '../../../domain/entities/diagnostics_probe.dart';
+import '../../../domain/entities/usage_mode.dart';
 import '../diagnostics/diagnostics_connection_controller.dart';
 import '../diagnostics/elm327_parser.dart' show ObdValue;
 import '../diagnostics/obd_runtime.dart';
@@ -71,12 +72,13 @@ class ReminderPreviewPageState extends ConsumerState<ReminderPreviewPage> {
       data: (value) => value.length > 1,
       orElse: () => false,
     );
-    // OBD 快速连接（ADR 0027）：App 级连接控制器 + 显隐两条件（诊断开
-    // 关开 + 有设备记忆）+ 后台核心检测点清单（轮询换防的数据源）。
+    // OBD 快速连接（ADR 0027 + ADR 0033）：App 级连接控制器 + 显隐两条件
+    // （使用模式=用车模式 + 有设备记忆）+ 后台核心检测点清单（轮询换防的
+    // 数据源）。hasValue 取最近一次有效值：偏好纪元刷新不闪断入口。
     final connection = ref.watch(obdConnectionControllerProvider);
-    final diagnosticsEnabled = ref
-        .watch(diagnosticsEnabledProvider)
-        .maybeWhen(data: (value) => value, orElse: () => false);
+    final usageModeAsync = ref.watch(usageModeProvider);
+    final usageMode = usageModeAsync.hasValue ? usageModeAsync.value : null;
+    final diagnosticsAvailable = usageMode == UsageMode.driving;
     final lastObdDeviceId = ref
         .watch(lastObdDeviceIdProvider)
         .maybeWhen(data: (value) => value, orElse: () => null);
@@ -159,7 +161,7 @@ class ReminderPreviewPageState extends ConsumerState<ReminderPreviewPage> {
                       onAction: () =>
                           showQuickMileageUpdateSheet(context, ref, car),
                       secondaryAction:
-                          diagnosticsEnabled && lastObdDeviceId != null
+                          diagnosticsAvailable && lastObdDeviceId != null
                           ? ObdQuickConnectButton(
                               phase: state.phase,
                               onTap: () =>
@@ -174,7 +176,8 @@ class ReminderPreviewPageState extends ConsumerState<ReminderPreviewPage> {
                         overviewMetric,
                       ],
                     ),
-                    if (connected &&
+                    if (diagnosticsAvailable &&
+                        connected &&
                         fuelProbe != null &&
                         coolantProbe != null) ...[
                       const SizedBox(height: 12),

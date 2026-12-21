@@ -5,13 +5,18 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:lunio/core/theme/lunio_theme.dart';
+import 'package:lunio/data/database/app_database.dart';
+import 'package:lunio/data/preferences/app_preferences.dart';
+import 'package:lunio/domain/entities/usage_mode.dart';
 import 'package:lunio/features/shell/shared/modal_feedback.dart';
 import 'package:lunio/features/shell/shared/shared_widgets.dart';
 
 import '../helpers/widget_app.dart';
 
 void main() {
-  testWidgets('app shell exposes three main entries', (tester) async {
+  testWidgets('app shell exposes maintenance mode entries by default', (
+    tester,
+  ) async {
     await pumpApp(tester);
 
     expect(find.text('保养提醒'), findsWidgets);
@@ -19,9 +24,11 @@ void main() {
     expect(find.text('提醒'), findsOneWidget);
     expect(find.text('记录'), findsOneWidget);
     expect(find.text('我的'), findsOneWidget);
+    // 默认保养模式（ADR 0033）：没有「诊断」tab。
+    expect(find.text('诊断'), findsNothing);
   });
 
-  testWidgets('app shell shows local plugin tab and opens it', (tester) async {
+  testWidgets('maintenance mode hides local plugin tabs', (tester) async {
     final calls = <MethodCall>[];
     await pumpApp(
       tester,
@@ -37,23 +44,89 @@ void main() {
       },
     );
 
-    expect(find.text('扩展'), findsOneWidget);
-    // 插件 tab 排在固定入口之间（有加油入口时在「加油」后、无则直接在「我的」前）。
-    expect(
-      tester.getCenter(find.text('扩展')).dx,
-      greaterThan(tester.getCenter(find.text('记录')).dx),
-    );
-    expect(
-      tester.getCenter(find.text('扩展')).dx,
-      lessThan(tester.getCenter(find.text('我的')).dx),
-    );
-
-    await tester.tap(find.text('扩展'));
-    await tester.pumpAndSettle();
-    final openCall = calls.where((call) => call.method == 'open').single;
-    expect(openCall.arguments, {'id': 'sample'});
+    expect(find.text('扩展'), findsNothing);
+    expect(find.text('诊断'), findsNothing);
+    expect(calls.where((call) => call.method == 'open'), isEmpty);
   });
 
+  testWidgets(
+    'driving mode shows local plugin tabs between reminders and diagnostics',
+    (tester) async {
+      final calls = <MethodCall>[];
+      final database = AppDatabase.inMemory();
+      addTearDown(database.close);
+      await testRepository(database).setPreferenceValue(
+        LunioPreferences.usageModeKey,
+        UsageMode.driving.wire,
+      );
+      await pumpApp(
+        tester,
+        database: database,
+        localPluginHandler: (call) async {
+          calls.add(call);
+          if (call.method == 'list') {
+            return [
+              {'id': 'sample', 'title': '扩展'},
+            ];
+          }
+          if (call.method == 'open') return true;
+          return null;
+        },
+      );
+
+      expect(find.text('扩展'), findsOneWidget);
+      expect(find.text('记录'), findsNothing);
+      expect(find.text('诊断'), findsOneWidget);
+      // 用车模式（ADR 0033）：插件排在「提醒」后、「诊断」前；加油预测默认关。
+      expect(
+        tester.getCenter(find.text('扩展')).dx,
+        greaterThan(tester.getCenter(find.text('提醒')).dx),
+      );
+      expect(
+        tester.getCenter(find.text('扩展')).dx,
+        lessThan(tester.getCenter(find.text('诊断')).dx),
+      );
+      expect(
+        tester.getCenter(find.text('诊断')).dx,
+        lessThan(tester.getCenter(find.text('我的')).dx),
+      );
+
+      await tester.tap(find.text('扩展'));
+      await tester.pumpAndSettle();
+      final openCall = calls.where((call) => call.method == 'open').single;
+      expect(openCall.arguments, {'id': 'sample'});
+    },
+  );
+
+  testWidgets(
+    'maintenance mode diagnostics-tab route falls back to reminders',
+    (tester) async {
+      await pumpApp(tester);
+
+      // 保养模式下 /diagnostics-tab 不可见：兜底回提醒页，诊断页不出现。
+      // 经真实深链通道投递 /diagnostics-tab 路由（引擎转 go_router）。
+      await pushRouteViaNavigationChannel('lunio:///diagnostics-tab');
+      await tester.pumpAndSettle();
+      expect(find.text('保养提醒'), findsWidgets);
+      expect(find.text('车辆诊断'), findsNothing);
+    },
+  );
+
+  testWidgets('driving mode records route falls back to reminders', (
+    tester,
+  ) async {
+    // 用车模式下 /records 不可见：兜底回提醒页，记录页不出现。
+    final database = AppDatabase.inMemory();
+    addTearDown(database.close);
+    await testRepository(
+      database,
+    ).setPreferenceValue(LunioPreferences.usageModeKey, UsageMode.driving.wire);
+    await pumpApp(tester, database: database);
+    await pushRouteViaNavigationChannel('lunio:///records');
+    await tester.pumpAndSettle();
+    expect(find.text('保养提醒'), findsWidgets);
+    expect(find.text('保养记录'), findsNothing);
+  });
 
   testWidgets('bottom navigation clears Android three-button inset', (
     tester,

@@ -24,6 +24,7 @@ import 'package:lunio/domain/entities/maintenance_record.dart';
 import 'package:lunio/domain/entities/parking_countdown.dart';
 import 'package:lunio/domain/entities/powertrain_type.dart';
 import 'package:lunio/domain/entities/sync_metadata.dart';
+import 'package:lunio/domain/entities/usage_mode.dart';
 import 'package:lunio/domain/entities/vehicle_default_maintenance_item.dart';
 import 'package:lunio/domain/errors/lunio_error.dart';
 import 'package:lunio/data/bootstrap/built_in_vehicle_catalog.dart';
@@ -259,6 +260,7 @@ void main() {
     // 提醒抑制键（snooze）应被恢复清除。
     await preferences.writeRaw('themeMode', 'dark');
     await preferences.writeRaw('manualDate', '2026-05-23');
+    await preferences.setUsageMode(UsageMode.driving);
     await preferences.saveParkingCountdown(
       ParkingCountdown(
         startedAt: DateTime(2026, 6, 10, 10, 20, 15),
@@ -340,6 +342,9 @@ void main() {
     // 偏好保留：恢复只替换三类业务数据。
     expect(await preferences.readRaw('themeMode'), 'dark');
     expect(await preferences.readRaw('manualDate'), '2026-05-23');
+    // ADR 0033：恢复备份保留当前使用模式（与主题/通知同属本机偏好）。
+    expect(await preferences.getUsageMode(), UsageMode.driving);
+    expect(await preferences.readRaw(LunioPreferences.usageModeKey), 'driving');
     expect(
       await preferences.getParkingCountdown(),
       ParkingCountdown(
@@ -907,6 +912,21 @@ void main() {
 
     expect(await preferences.getParkingCountdown(), isNull);
   });
+
+  test(
+    'clearAllData removes usage mode and device memory back to defaults',
+    () async {
+      await preferences.setUsageMode(UsageMode.driving);
+      await preferences.setLastObdDeviceId('dev-1');
+
+      await backupRepository.clearAllData();
+
+      // 清空数据删全部偏好：使用模式回默认保养模式，设备记忆一并清空。
+      expect(await preferences.getUsageMode(), UsageMode.maintenance);
+      expect(await preferences.readRaw(LunioPreferences.usageModeKey), isNull);
+      expect(await preferences.getLastObdDeviceId(), isNull);
+    },
+  );
 
   test(
     'backup restore tolerates bootstrapped default items after clearing data',
