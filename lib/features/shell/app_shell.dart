@@ -11,6 +11,8 @@
 //
 // ConsumerStatefulWidget = "有状态 + 能用 Riverpod 容器"的组件。
 // State 的字段（下划线开头）≈ Controller 的私有成员变量。
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -30,10 +32,11 @@ import 'records/records_page.dart';
 import 'reminders/notification_sync_controller.dart';
 import 'reminders/reminder_page.dart';
 import 'reminders/widget_snapshot_controller.dart';
+import 'shared/local_plugin_tab.dart';
 import 'shared/shell_shared.dart';
 
 /// 主壳层组件。selectedIndex 是"固定 tab 位"：
-/// 0=提醒 1=记录 2=加油 3=我的 4=诊断。
+/// 0=提醒 1=记录 2=加油 3=我的 4=诊断 5=本地插件（配合 [pluginId]）。
 ///
 /// 底部导航按[UsageMode]（ADR 0033）组装：
 ///  - 保养模式（默认）：提醒 / 记录 / [加油] / 我的；不显示诊断与本地插件。
@@ -45,10 +48,26 @@ import 'shared/shell_shared.dart';
 /// 在用车模式（记录 tab 不在）与 /diagnostics-tab 在保养模式（诊断 tab
 /// 不在）回 /reminders。初始使用模式未读到前按保养模式布局，避免诊断页
 /// 被提前实例化触发连接。
+///
+/// 本地插件 tab（ADR 0033 + 本地插件嵌入契约）：
+///  - 只有用车模式显示插件 tab；embedded=true 的插件点按后切到
+///    `/local-plugin?id=<id>`，这里渲染原生平台视图占位；
+///  - embedded=false 的旧式插件仍调用原生 `open` 全屏 modal；
+///  - 清单未就绪时停在插件路由先渲染提醒页等待；清单失败/插件不存在/
+///    当前是保养模式时兜底回 /reminders；插件路由不暴露给保养模式；
+///  - 原生宿主可经 `lunio/local_plugins.activate` 请主壳层把被 URL/
+///    AppIntent 唤起的插件 tab 切到前台（仅用车模式有效，原生侧同样按
+///    configure 的用车模式状态拒绝保养模式请求）。
 class AppShell extends ConsumerStatefulWidget {
-  const AppShell({super.key, required this.selectedIndex});
+  const AppShell({super.key, required this.selectedIndex, this.pluginId});
+
+  /// 本地插件路由使用的固定 tab 位（不占 pages 下标，单独渲染）。
+  static const int localPluginTabIndex = 5;
 
   final int selectedIndex;
+
+  /// selectedIndex == [localPluginTabIndex] 时的插件稳定 id。
+  final String? pluginId;
 
   @override
   ConsumerState<AppShell> createState() => _AppShellState();
@@ -63,6 +82,16 @@ class _AppShellState extends ConsumerState<AppShell>
   /// 桌面小组件快照同步控制器：提醒数据 → 小组件快照重写（ADR 0013）。
   /// 与通知同步 watch 同一组上游但互不相干；initState 创建并 start。
   late final WidgetSnapshotController _widgetSnapshot;
+
+  /// 原生激活事件订阅（插件请求切到前台）。
+  late final StreamSubscription<String> _localPluginActivations;
+
+  /// 使用模式变化 → 原生宿主 configure 的订阅。
+  ProviderSubscription? _usageModeConfigSubscription;
+
+  /// 上一次同步给原生宿主的使用模式（按是否用车模式去重，避免偏好
+  /// 纪元刷新时重复发通道调用）。
+  bool? _configuredDriving;
 
   // ---- Android 三键导航 inset 适配 ----
   double _androidThreeButtonNavigationInset = 0.0;
@@ -85,11 +114,28 @@ class _AppShellState extends ConsumerState<AppShell>
       isAlive: () => mounted,
     );
     _widgetSnapshot.start();
+    _localPluginActivations = LocalPlugins.activations.listen(
+      _handleLocalPluginActivation,
+    );
+    _usageModeConfigSubscription = ref.listenManual<AsyncValue<UsageMode>>(
+      usageModeProvider,
+      (_, next) {
+        final mode = next.value;
+        if (mode == null || !mounted) return;
+        final driving = mode.diagnosticsEnabled;
+        if (_configuredDriving == driving) return;
+        _configuredDriving = driving;
+        unawaited(LocalPlugins.configure(driving: driving));
+      },
+      fireImmediately: true,
+    );
     _refreshAndroidSystemNavigationInset();
   }
 
   @override
   void dispose() {
+    _usageModeConfigSubscription?.close();
+    _localPluginActivations.cancel();
     _notificationSync.dispose();
     _widgetSnapshot.dispose();
     WidgetsBinding.instance.removeObserver(this);
@@ -151,15 +197,36 @@ class _AppShellState extends ConsumerState<AppShell>
       const ProfilePreviewPage(),
       const DiagnosticsPage(showBack: false),
     ];
-    final localPlugins = ref
-        .watch(localPluginsProvider)
-        .maybeWhen<List<LocalPlugin>>(
-          data: (plugins) => plugins,
-          orElse: () => const <LocalPlugin>[],
-        );
+    final localPluginsAsync = ref.watch(localPluginsProvider);
+    final localPlugins = localPluginsAsync.maybeWhen<List<LocalPlugin>>(
+      data: (plugins) => plugins,
+      orElse: () => const <LocalPlugin>[],
+    );
     final plugins = drivingMode ? localPlugins : const <LocalPlugin>[];
 
     final selectedIndex = widget.selectedIndex;
+    final isLocalPluginTab = selectedIndex == AppShell.localPluginTabIndex;
+    // 首次加载插件清单：空车/空表也可能是合法空态，必须等 future 完成
+    // 后再判断插件是否存在，所以加载中先按住路由。
+    final localPluginsPending =
+        drivingMode &&
+        !localPluginsAsync.hasValue &&
+        !localPluginsAsync.hasError;
+    LocalPlugin? activePlugin;
+    if (isLocalPluginTab && drivingMode && !localPluginsPending) {
+      for (final plugin in plugins) {
+        if (plugin.id == widget.pluginId && plugin.embedded) {
+          activePlugin = plugin;
+          break;
+        }
+      }
+    }
+    // 插件路由：使用模式尚未读到或清单首次加载中先按提醒页渲染（等待），
+    // 不提前发重定向；模式就绪后不满足条件才兜底。
+    final holdingLocalPluginRoute =
+        isLocalPluginTab && (usageMode == null || localPluginsPending);
+    final invalidLocalPluginRoute =
+        isLocalPluginTab && !holdingLocalPluginRoute && activePlugin == null;
     // 兜底 1：加油 tab 只在开关打开时存在；关闭后若仍停在 /fuel（如冷启动
     // 恢复了旧路由），渲染提醒页并跳回 /me。
     final onDisabledFuel = selectedIndex == 2 && fuelEnabled == false;
@@ -173,9 +240,14 @@ class _AppShellState extends ConsumerState<AppShell>
     // 就绪后再决定展示诊断还是重定向——避免保养模式下短暂启动 OBD。
     final holdingDiagnosticsRoute = selectedIndex == 4 && usageMode == null;
     final redirectToReminders =
-        onRecordsInDrivingMode || onDiagnosticsOutsideDrivingMode;
+        onRecordsInDrivingMode ||
+        onDiagnosticsOutsideDrivingMode ||
+        invalidLocalPluginRoute;
     final effectiveIndex =
-        onDisabledFuel || redirectToReminders || holdingDiagnosticsRoute
+        onDisabledFuel ||
+            redirectToReminders ||
+            holdingDiagnosticsRoute ||
+            holdingLocalPluginRoute
         ? 0
         : selectedIndex;
     if (onDisabledFuel) {
@@ -193,7 +265,10 @@ class _AppShellState extends ConsumerState<AppShell>
     }
     return Scaffold(
       backgroundColor: tokens.background,
-      body: SafeArea(child: pages[effectiveIndex]),
+      body:
+          effectiveIndex == AppShell.localPluginTabIndex && activePlugin != null
+          ? LocalPluginTabPage(plugin: activePlugin)
+          : SafeArea(child: pages[effectiveIndex]),
       bottomNavigationBar: Padding(
         padding: EdgeInsets.fromLTRB(
           14,
@@ -234,8 +309,16 @@ class _AppShellState extends ConsumerState<AppShell>
                     icon: Icons.extension_outlined,
                     selectedIcon: Icons.extension,
                     label: plugin.title,
-                    selected: false,
-                    onTap: () => _openLocalPlugin(context, plugin),
+                    selected:
+                        effectiveIndex == AppShell.localPluginTabIndex &&
+                        activePlugin?.id == plugin.id,
+                    onTap: () => _selectLocalPlugin(
+                      context,
+                      plugin,
+                      alreadySelected:
+                          effectiveIndex == AppShell.localPluginTabIndex &&
+                          activePlugin?.id == plugin.id,
+                    ),
                   ),
                   const SizedBox(width: 6),
                 ],
@@ -290,6 +373,46 @@ class _AppShellState extends ConsumerState<AppShell>
           ),
         ),
       ),
+    );
+  }
+
+  /// 原生请求把插件切到前台（URL/AppIntent 在后台唤到插件时由宿主转发）。
+  /// 只有用车模式接受；保养模式忽略（原生侧也会按 configure 拒绝）。
+  void _handleLocalPluginActivation(String pluginId) {
+    if (!mounted) return;
+    final mode = ref.read(usageModeProvider).value;
+    if (mode != UsageMode.driving) return;
+    final location = Uri(
+      path: '/local-plugin',
+      queryParameters: <String, String>{'id': pluginId},
+    ).toString();
+    final current = GoRouterState.of(context).uri;
+    if (current.path == '/local-plugin' &&
+        current.queryParameters['id'] == pluginId) {
+      return;
+    }
+    dismissTransientUi(context);
+    context.go(location);
+  }
+
+  /// 点按本地插件 tab：内嵌插件切到平台视图 tab 路由；旧式插件仍走
+  /// 原生 open 全屏 modal（兼容旧 ABI）。
+  void _selectLocalPlugin(
+    BuildContext context,
+    LocalPlugin plugin, {
+    required bool alreadySelected,
+  }) {
+    if (!plugin.embedded) {
+      _openLocalPlugin(context, plugin);
+      return;
+    }
+    if (alreadySelected) return;
+    dismissTransientUi(context);
+    context.go(
+      Uri(
+        path: '/local-plugin',
+        queryParameters: <String, String>{'id': plugin.id},
+      ).toString(),
     );
   }
 

@@ -465,7 +465,7 @@ iOS 16.2+ 上停车倒计时另有系统托管的常驻实时卡片（锁屏 + �
 
 > 我的页「数据与工具」区行序（ADR 0028；2026-12-21 ADR 0033 删「进入诊断页」行）：设置、备份数据（行尾"备份"，原"导出"）、恢复数据、清空数据、手动日期（开发者模式专属）；诊断页入口已收进用车模式的底部「诊断」tab，车辆卡「检测点」按钮两种模式都保留；费用统计行已删（记录页头部汇总行是既有入口）。
 
-> 本地插件入口：安装包嵌入本地插件清单（`local_plugins.json`）时，仅用车模式的底部导航在「提醒」与「诊断」之间按清单顺序追加全部插件 tab（如 HCC），保养模式不显示；点击经 `LocalPlugins.open` 打开原生插件页面；未嵌入时无变化，设置页不再列插件入口。本地插件由构建阶段从 Git 忽略的 `ios/LocalPlugins/<id>/` 目录嵌入（每插件含 `manifest.json`、`Frameworks/`、`Resources/` 与可选 `Info.plist` 片段）；插件系统声明（权限、URL scheme、后台模式等）由本地插件脚本在 enable 时合并进源码 `ios/Runner/Info.plist`、disable 时按备份精确还原（加载后被手工改过则拒绝覆盖），构建阶段不处理 Info.plist；卸载插件后下一次构建自动清理 App 产物里嵌入的框架与资源。冷启动 URL 属于本地插件 scheme 时，`LocalPluginSceneBridge` 会先向 Flutter 认领本次连接，Flutter 不再把插件链接当页面路由；`lunio:///reminders` 小组件深链仍由 Flutter 处理。
+> 本地插件入口（ADR 0033/0034）：安装包嵌入本地插件清单（`local_plugins.json`）时，仅用车模式的底部导航在「提醒」与「诊断」之间按清单顺序追加全部插件 tab（如 HCC），保养模式不显示；未嵌入时无变化，设置页不再列插件入口。嵌入插件（框架同时导出嵌入符号，`list.embedded=true`）点击后在底栏上方内容区以平台视图 `lunio/local_plugin_view` 渲染，底栏常驻；切换其他 tab 隐藏 HCC 页面（原生可见性置 0），再次点 HCC 复用同一控制器（可见性置 1），切 tab 不停止投屏。隐藏时插件收到启动/诊断 URL 或 App Intent，先保存待执行命令再通过宿主 `requestActivate` 请求切回 HCC tab；宿主经原生→Dart `activate` 事件让 AppShell 跳 `/local-plugin?id=…`（用车模式才接受；保养模式拒绝且插件清掉启动命令，不弹全屏、不切 tab）。`stop` 始终可清理，不请求激活。没有嵌入符号的旧式插件仍经 `LocalPlugins.open` 全屏打开，行为不变。AppShell 启动/模式变化时同步 `LocalPlugins.configure(driving:)`；宿主在 `configure` 时为主线程所有嵌入插件预创建控制器，以覆盖冷启动 URL/Intent。本地插件由构建阶段从 Git 忽略的 `ios/LocalPlugins/<id>/` 目录嵌入（每插件含 `manifest.json`、`Frameworks/`、`Resources/` 与可选 `Info.plist` 片段）；插件系统声明（权限、URL scheme、后台模式等）由本地插件脚本在 enable 时合并进源码 `ios/Runner/Info.plist`、disable 时按备份精确还原（加载后被手工改过则拒绝覆盖），构建阶段不处理 Info.plist；卸载插件后下一次构建自动清理 App 产物里嵌入的框架与资源。冷启动 URL 属于本地插件 scheme 时，`LocalPluginSceneBridge` 会先向 Flutter 认领本次连接，Flutter 不再把插件链接当页面路由；`lunio:///reminders` 小组件深链仍由 Flutter 处理。iOS 侧实现：`ios/Runner/LocalPluginHost.swift`（嵌入运行时/平台视图/激活回调）、`SceneDelegate.swift`（configure、暂存插件 URL、activate 发送）、`AppDelegate.swift`（注册平台视图工厂）；契约见 ADR 0034 与 `lib/core/platform/local_plugins.dart`。
 
 ## 6. 主壳层与通知同步引擎
 
@@ -473,7 +473,7 @@ iOS 16.2+ 上停车倒计时另有系统托管的常驻实时卡片（锁屏 + �
 
 两种使用模式（ADR 0033，设置页"通用"第一行切换，默认保养模式）：保养模式为「提醒 记录 [加油] 我的」，不显示诊断与本地插件；用车模式为「提醒 [本地插件…] 诊断 [加油] 我的」，本地插件按 `localPluginsProvider` 清单顺序排在中部，诊断 tab 常驻、不依赖 OBD 连接相位。条件入口"加油"由 `fuelPredictionEnabledProvider` 独立控制（两模式均在记录/诊断之后、我的之前；路由 /fuel 常驻，开关关闭时 AppShell 兜底重定向回 /me）。
 
-`lib/features/shell/app_shell.dart → build`：按 `usageModeProvider`（未就绪按保养模式兜底）与 `fuelPredictionEnabledProvider` 组装 `_BottomNavItem`：提醒(0) → 用车模式时按清单顺序追加本地插件（`LocalPlugins.open`）→ 用车模式「诊断」(4，`/diagnostics-tab`) / 保养模式「记录」(1) → 加油(2，开关开时) → 我的(3)。壳层建帧后兜底：加油关闭时的 `/fuel` → `/me`；保养模式访问 `/diagnostics-tab`、用车模式访问 `/records`、或使用模式未就绪时访问这两条 tab 路由 → `/reminders`。点击 → `dismissTransientUi`（收键盘/toast/snackbar，modal_feedback.dart）→ `context.go('/xx')` → NoTransitionPage 重建 AppShell。
+`lib/features/shell/app_shell.dart → build`：按 `usageModeProvider`（未就绪按保养模式兜底）、`localPluginsProvider` 与 `fuelPredictionEnabledProvider` 组装 `_BottomNavItem`：提醒(0) → 用车模式时按清单顺序追加本地插件（嵌入插件 `embedded=true` 点击走 `/local-plugin?id=<id>`，`activePlugin` 命中时内容区渲染 `LocalPluginTabPage`（`local_plugin_tab.dart`，平台视图，无返回键、底栏保留）；旧式插件仍 `LocalPlugins.open`；清单未就绪/使用模式未就绪时该路由按住不渲染、壳层建帧后兜底 `/reminders`；未知/商城未选 id 兜底 `/reminders`）→ 用车模式「诊断」(4，`/diagnostics-tab`) / 保养模式「记录」(1) → 加油(2，开关开时) → 我的(3)。`/local-plugin` 为 `NoTransitionPage`（`AppShell.pluginId`，`localPluginTabIndex=5`）；AppShell initState 订阅 `LocalPlugins.activations` 并在用车模式切到对应插件 tab。壳层建帧后兜底：加油关闭时的 `/fuel` → `/me`；保养模式访问 `/diagnostics-tab`、用车模式访问 `/records`、或使用模式未就绪时访问这两条 tab 路由 → `/reminders`；`/local-plugin` 在保养模式或清单不匹配时同样兜底 `/reminders`。点击 → `dismissTransientUi`（收键盘/toast/snackbar，modal_feedback.dart）→ `context.go('/xx')` → NoTransitionPage 重建 AppShell。
 
 ### 6.2 生命周期与跨零点刷新
 
@@ -615,7 +615,7 @@ provider 变化 / 首拍 / 回前台（onAppResumed）
 | channel | Dart 侧 | 原生侧 |
 |---|---|---|
 | `lunio/native_files` | core/platform/native_files.dart | Android MainActivity.kt / iOS SceneDelegate.swift |
-| `lunio/local_plugins` | core/platform/local_plugins.dart | 仅 iOS（SceneDelegate.swift → LocalPluginHost；读 App 包内 `local_plugins.json` 清单，清单由构建阶段从 `ios/LocalPlugins/<id>/` 合并；插件 Info.plist 片段由本地插件脚本在 enable/disable 时合并/还原源码 Info.plist；未嵌入本地插件时 list 空表 / open false） |
+| `lunio/local_plugins` | core/platform/local_plugins.dart | 仅 iOS（AppDelegate 注册 `LocalPluginViewFactory`，SceneDelegate.swift → LocalPluginHost；读 App 包内 `local_plugins.json` 清单，清单由构建阶段从 `ios/LocalPlugins/<id>/` 合并；list 返回 `{id,title,embedded}`；`configure {driving}` 记录使用模式并预创建嵌入控制器，切回保养仅拒绝后续激活、不销毁控制器；`open {id}` 旧式插件全屏打开；原生→Dart `activate {id}` 请求切到嵌入插件 tab，主线程回调、只在 `configure(driving:true)` 时接受，发送前校验通道已挂载；平台视图 `lunio/local_plugin_view` 参数 `{id}`，根视图进出 window 调 `local_plugin_set_embedding_visible`；嵌入框架导出 `local_plugin_create_embedding_controller` 与 `local_plugin_set_embedding_visible`，`local_plugin_present`/`local_plugin_handle_url` 保留；插件 Info.plist 片段由本地插件脚本在 enable/disable 时合并/还原源码 Info.plist；未嵌入本地插件时 list 空表 / open false） |
 | `lunio/native_notification_settings` | core/platform/native_notification_settings.dart | 同上 |
 | `lunio/native_system_ui` | core/platform/native_system_ui.dart | 仅 Android（iOS 返回 null 容错） |
 

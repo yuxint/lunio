@@ -1,9 +1,10 @@
 // 路由配置（相当于 Java Web 里 Spring MVC 的 Router/Controller 映射表）。
 //
-// 本 App 是"单壳层 + 平级入口"结构：提醒、记录、加油、我的、诊断。
-// 没有嵌套子路由，各入口各自渲染 AppShell，仅 selectedIndex 不同，
-// 由 AppShell 内部的底部导航按使用模式（保养/用车）组装并高亮对应 tab
-// （ADR 0033）。
+// 本 App 是"单壳层 + 平级入口"结构：提醒、记录、加油、我的、诊断，
+// 以及用车模式下按插件清单动态出现的本地插件 tab（`/local-plugin?id=`，
+// 承载原生嵌入平台视图）。没有嵌套子路由，各入口各自渲染 AppShell，仅
+// selectedIndex（及插件 id）不同，由 AppShell 内部的底部导航按使用模式
+// （保养/用车）组装并高亮对应 tab（ADR 0033 + 本地插件嵌入契约）。
 //
 // 加油 tab（selectedIndex=2）只有"加油预测"开关打开时才出现在底部
 // 导航里（开关在设置页「功能开关」分区）；路由本身常驻，开关关闭时
@@ -67,6 +68,18 @@ GoRouter buildAppRouter() {
         path: '/diagnostics-tab',
         pageBuilder: (context, state) =>
             const NoTransitionPage(child: AppShell(selectedIndex: 4)),
+      ),
+      GoRoute(
+        // 本地插件 tab（用车模式且插件 embedded=true 时由底部导航进入）。
+        // id 放 query：AppShell 校验插件存在且内嵌后渲染原生平台视图；
+        // 保养模式/未知插件/清单失败兜底回 /reminders。
+        path: '/local-plugin',
+        pageBuilder: (context, state) => NoTransitionPage(
+          child: AppShell(
+            selectedIndex: AppShell.localPluginTabIndex,
+            pluginId: state.uri.queryParameters['id'],
+          ),
+        ),
       ),
       GoRoute(
         path: '/me',

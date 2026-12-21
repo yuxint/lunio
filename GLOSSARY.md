@@ -124,6 +124,7 @@
 - **使用模式**：App 顶层的使用场景选择，存在设置页「通用」分区第一行，用两段式分段控件选择，默认**保养模式**。它同时决定底部导航结构、OBD 入口显隐与诊断页是否可用；偏好键 `usageMode`（`maintenance` / `driving`），本机偏好不进备份、恢复备份保留、清空数据回默认。旧「诊断开关」（`diagnosticsEnabled`）已被取代，仅在 `usageMode` 缺失时一次性回退读取。
 - **保养模式**：使用模式之一（默认）。底部导航为「提醒 记录 [加油] 我的」，不显示诊断 tab 与本地插件；提醒页不显示「连接OBD」按钮与油量水温信息卡；我的页不再有「进入诊断页」行（该行两种模式都已删除）。从用车模式切回保养模式时主动断开 App 级 OBD 连接。
 - **用车模式**：使用模式之一。底部导航为「提醒 [本地插件…] 诊断 [加油] 我的」，其中插件按清单顺序显示（如 HCC），加油仍由加油预测开关独立控制。诊断 tab 常驻、与 OBD 连接相位无关；提醒页有设备记忆才显示「连接OBD」按钮，仅全连接显示信息卡。切换到用车模式不会自动连接 OBD。
+- **本地插件嵌入（embedded tab，ADR 0034）**：用车模式底部插件 tab 的两种呈现方式。插件框架同时导出 `local_plugin_create_embedding_controller` 与 `local_plugin_set_embedding_visible` 时，`list.embedded=true`，插件页面作为平台视图 `lunio/local_plugin_view` 显示在 Lunio 底部导航上方，底栏常驻；切换 tab 经可见性回调隐藏/恢复同一控制器，不销毁页面。未导出新符号的旧插件仍走 `LocalPlugins.open` 全屏 modal。隐藏中的插件收到启动/诊断命令通过宿主 `requestActivate` 请求切到自己的 tab，保养模式宿主拒绝并清除命令；`stop` 始终可清理。宿主在 `configure`（使用模式就绪/变化）时预创建嵌入控制器，以覆盖冷启动 URL/App Intent 场景。
 
 ## 诊断油量口径（ADR 0022）
 

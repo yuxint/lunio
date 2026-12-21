@@ -7,8 +7,10 @@ import WidgetKit
 class SceneDelegate: FlutterSceneDelegate, UIDocumentPickerDelegate {
   private var documentPickerResult: FlutterResult?
   private var documentPickerMode: DocumentPickerMode?
-  /// 冷启动由本地插件声明的 URL scheme 唤起时暂存，等场景就绪后再交给插件。
-  private var pendingPluginURL: URL?
+  /// 冷启动或 Dart 尚未同步使用模式时，由本地插件声明的 URL scheme 唤起
+  /// 的暂存队列；等 SceneDelegate 挂好通道且收到 Dart 的 configure 后
+  /// （或已配置状态下收到 URL）再交给插件。
+  private var pendingPluginURLs: [URL] = []
 
   /// 已挂载通道表：键 = 通道名，兼任幂等守卫与 channel 强持有（等价于旧实现
   /// 的四个逐通道属性——那些属性除幂等守卫外没有任何读者，故收编进这里）。
@@ -25,22 +27,25 @@ class SceneDelegate: FlutterSceneDelegate, UIDocumentPickerDelegate {
     options connectionOptions: UIScene.ConnectionOptions
   ) {
     super.scene(scene, willConnectTo: session, options: connectionOptions)
-    pendingPluginURL = connectionOptions.urlContexts.first {
-      LocalPluginHost.handlesURL($0.url)
-    }?.url
+    LocalPluginHost.onConfigurationChanged = { [weak self] in
+      self?.consumePendingPluginURLs()
+    }
+    pendingPluginURLs = connectionOptions.urlContexts.map(\.url).filter {
+      LocalPluginHost.handlesURL($0)
+    }
     // scene 连接瞬间 rootViewController 尚未就绪，跳一拍主线程再挂；
     // 仍不满足前置条件时由 didBecomeActive 兜底再试（两段式重试，历史修复）。
     // 挂载时机编排只在这两处生命周期回调 + mountChannelsIfNeeded，不在各通道重复。
     DispatchQueue.main.async { [weak self] in
       self?.mountChannelsIfNeeded()
-      self?.consumePendingPluginURL()
+      self?.consumePendingPluginURLs()
     }
   }
 
   override func sceneDidBecomeActive(_ scene: UIScene) {
     super.sceneDidBecomeActive(scene)
     mountChannelsIfNeeded()
-    consumePendingPluginURL()
+    consumePendingPluginURLs()
   }
 
   /// 先让本地插件按清单 schemes 尝试接手 URL；其余 URL（lunio:// 小组件
@@ -49,7 +54,14 @@ class SceneDelegate: FlutterSceneDelegate, UIDocumentPickerDelegate {
   /// super 调用；这里取父类 IMP 转发，避免写死 Flutter 的私有行为。
   override func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
     var remaining = URLContexts
-    let pluginContexts = URLContexts.filter { LocalPluginHost.handleURL($0.url) }
+    let pluginContexts = URLContexts.filter { LocalPluginHost.handlesURL($0.url) }
+    for context in pluginContexts {
+      if LocalPluginHost.isConfigured {
+        _ = LocalPluginHost.handleURL(context.url)
+      } else {
+        pendingPluginURLs.append(context.url)
+      }
+    }
     if !pluginContexts.isEmpty {
       remaining.subtract(pluginContexts)
     }
@@ -63,10 +75,13 @@ class SceneDelegate: FlutterSceneDelegate, UIDocumentPickerDelegate {
     implementation(self, selector, scene, remaining as NSSet)
   }
 
-  private func consumePendingPluginURL() {
-    guard let url = pendingPluginURL else { return }
-    pendingPluginURL = nil
-    _ = LocalPluginHost.handleURL(url)
+  private func consumePendingPluginURLs() {
+    guard LocalPluginHost.isConfigured, !pendingPluginURLs.isEmpty else { return }
+    let urls = pendingPluginURLs
+    pendingPluginURLs.removeAll()
+    for url in urls {
+      _ = LocalPluginHost.handleURL(url)
+    }
   }
 
   /// 五条原生通道的挂载名册：通道名 + 方法分发闭包（闭包各自 [weak self]，
@@ -113,6 +128,12 @@ class SceneDelegate: FlutterSceneDelegate, UIDocumentPickerDelegate {
         handle(call, result)
       }
       mountedChannels[entry.name] = channel
+    }
+    // 原生插件请求切 tab 时经同一 FlutterMethodChannel 向 Dart 发 activate。
+    if let channel = mountedChannels["lunio/local_plugins"] {
+      LocalPluginHost.setActivationSender { pluginId in
+        channel.invokeMethod("activate", arguments: ["id": pluginId])
+      }
     }
   }
 
@@ -234,12 +255,23 @@ class SceneDelegate: FlutterSceneDelegate, UIDocumentPickerDelegate {
   }
 
   /// 本地插件通道分发（Dart 侧桥接 lib/core/platform/local_plugins.dart）。
-  /// list 只读包内清单；open 把 rootViewController 交给插件框架的 C 入口呈现页面。
+  /// list 只读包内清单（含嵌入式 ABI 能力标记）；configure 同步使用模式；
+  /// open 把 rootViewController 交给插件框架的旧式 C 入口呈现全屏页面。
   private func handleLocalPluginsCall(
     _ call: FlutterMethodCall,
     result: @escaping FlutterResult
   ) {
     switch call.method {
+    case "configure":
+      guard
+        let arguments = call.arguments as? [String: Any],
+        let driving = arguments["driving"] as? Bool
+      else {
+        result(false)
+        return
+      }
+      LocalPluginHost.configure(driving: driving)
+      result(true)
     case "list":
       result(LocalPluginHost.listForChannel())
     case "open":
